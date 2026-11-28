@@ -13,6 +13,7 @@ import '../downloads/download_dialog.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import '../theme/apple_design.dart';
+import '../theme/lazer_theme.dart';
 import '../tv/tv_mode.dart';
 import '../widgets/catalog_links.dart';
 import '../widgets/accessible_controls.dart';
@@ -749,6 +750,12 @@ class AppPlaylistHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final AppleSemanticColors apple = AppleSemanticColors.of(context);
+    final LazerThemeTokens ui = LazerThemeTokens.of(context);
+    final OutlinedBorder controlShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(
+        AppleShape.r(context, ui.controlRadius),
+      ),
+    );
     final double coverSize = compact ? 168 : 190;
     final Widget stillCover =
         cover ??
@@ -767,7 +774,9 @@ class AppPlaylistHeader extends StatelessWidget {
         ? null
         : TvTapTarget(
             onTap: () => _showNote(context, note!, isData: noteIsData),
-            borderRadius: BorderRadius.circular(6 * AppleShape.scaleOf(context)),
+            borderRadius: BorderRadius.circular(
+              6 * AppleShape.scaleOf(context),
+            ),
             child: GestureDetector(
               onTap: () => _showNote(context, note!, isData: noteIsData),
               child: MouseRegion(
@@ -868,6 +877,7 @@ class AppPlaylistHeader extends StatelessWidget {
           children: <Widget>[
             SpringFilledButton.icon(
               onPressed: onPlay,
+              style: FilledButton.styleFrom(shape: controlShape),
               icon: const Icon(Icons.play_arrow_rounded, size: 20),
               label: const TrText('播放全部'),
             ),
@@ -875,12 +885,14 @@ class AppPlaylistHeader extends StatelessWidget {
               SpringOutlinedButton.icon(
                 key: const ValueKey<String>('download-all'),
                 onPressed: onDownload,
+                style: OutlinedButton.styleFrom(shape: controlShape),
                 icon: const Icon(Icons.download_rounded, size: 18),
                 label: const TrText('下载'),
               ),
             ],
             if (showShuffle)
               AccessibleIconButton(
+                key: const ValueKey<String>('playlist-shuffle'),
                 tooltip: '随机播放',
                 onPressed: onShuffle,
                 icon: const Icon(Icons.shuffle_rounded, size: 19),
@@ -893,7 +905,7 @@ class AppPlaylistHeader extends StatelessWidget {
                 ),
                 style: IconButton.styleFrom(
                   backgroundColor: apple.fill,
-                  shape: const CircleBorder(),
+                  shape: controlShape,
                 ),
               ),
           ],
