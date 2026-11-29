@@ -139,25 +139,19 @@ class DesktopNowPlaying extends StatelessWidget {
     final bool capsuleInk = _usesCapsuleInk(context);
     final bool inlineFrame =
         WindowChromeScope.maybeLayoutOf(context)?.inline == true;
-    // Ink for the one command that has no material of its own.
-    //
-    // The floating back button sits straight on the listening canvas — the
-    // backdrop the player composes over the cover art, not the card surface
-    // `AppleSemanticColors.background` describes. Resolving against that token
-    // was the bug: it is white in the Mio player's chrome theme, so the arrow
-    // came out black on a black-and-cover-art canvas.
-    final Color backInk = contrastingLabel(
-      playerBackdropInk(context, state.playerBackground),
-    );
-    // Nothing is painted behind the glyph, so it needs the shadow on every canvas
-    // the player has — including the classic title bar, where the button sits on
-    // the same cover art.
+    // The back command follows the same theme role as the player actions.
+    // The window capsule and the page-owned classic header each resolve this
+    // role from their active theme so the back command matches the other actions.
+    final ThemeData chromeTheme =
+        WindowChromeScope.maybeLayoutOf(context)?.chromeTheme ??
+        Theme.of(context);
+    final Color playerInk = capsuleInk
+        ? IconTheme.of(context).color ??
+              chromeTheme.colorScheme.onSurfaceVariant
+        : context.colors.onPlayer;
     final List<Shadow> backShadows = <Shadow>[
-      // The glyph can land on any part of the cover art. A glow in the opposite
-      // direction is what keeps one ink readable across it: a dark glow behind
-      // light ink, a light glow behind dark ink.
       Shadow(
-        color: backInk.computeLuminance() > .5
+        color: playerInk.computeLuminance() > .5
             ? const Color(0x73000000)
             : const Color(0x59FFFFFF),
         blurRadius: 4,
@@ -345,7 +339,9 @@ class DesktopNowPlaying extends StatelessWidget {
                               tooltip: inlineChrome ? null : '返回',
                               semanticLabel: inlineChrome ? '返回' : null,
                               onPressed: onBack,
-                              color: backInk,
+                              color: capsuleInk
+                                  ? null
+                                  : context.colors.onPlayer,
                               icon: Icon(
                                 Icons.keyboard_arrow_down_rounded,
                                 shadows: backShadows,

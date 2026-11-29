@@ -42,6 +42,44 @@ std::wstring PositionFile() {
   return directory + L"\\desktop_lyrics.ini";
 }
 
+bool IsWallpaperEngineSurface(HWND window) {
+  wchar_t class_name[256] = {};
+  const int length = GetClassNameW(window, class_name, ARRAYSIZE(class_name));
+  if (length <= 0) return false;
+  const std::wstring name(class_name, length);
+  return name.rfind(L"WPE", 0) == 0 || name == L"WebWallpaper";
+}
+
+bool ContainsWallpaperEngineSurface(HWND worker) {
+  for (HWND child = FindWindowExW(worker, nullptr, nullptr, nullptr);
+       child != nullptr;
+       child = FindWindowExW(worker, child, nullptr, nullptr)) {
+    if (IsWindowVisible(child) && IsWallpaperEngineSurface(child)) return true;
+  }
+  return false;
+}
+
+// Wallpaper Engine renders its wallpaper in a child of a WorkerW below
+// Progman. Depending on the Windows shell and Wallpaper Engine version, that
+// WorkerW is either a Progman child or a top-level sibling. An overlay owned by
+// Progman alone is placed underneath the wallpaper surface, which makes desktop
+// mode look like it silently fell back to a floating window.
+HWND FindWallpaperEngineHost(HWND progman) {
+  for (HWND worker = FindWindowExW(progman, nullptr, L"WorkerW", nullptr);
+       worker != nullptr;
+       worker = FindWindowExW(progman, worker, L"WorkerW", nullptr)) {
+    if (ContainsWallpaperEngineSurface(worker)) return worker;
+  }
+  for (HWND worker = FindWindowExW(nullptr, nullptr, L"WorkerW", nullptr);
+       worker != nullptr;
+       worker = FindWindowExW(nullptr, worker, L"WorkerW", nullptr)) {
+    if (worker != progman && ContainsWallpaperEngineSurface(worker)) {
+      return worker;
+    }
+  }
+  return nullptr;
+}
+
 class DesktopLyricsPlugin {
  public:
   DesktopLyricsPlugin(flutter::PluginRegistrarWindows* registrar, HWND window)
@@ -81,6 +119,8 @@ class DesktopLyricsPlugin {
     if (!IsWindow(window_)) return false;
     HWND progman = FindWindowW(L"Progman", nullptr);
     if (progman == nullptr) return false;
+    const HWND wallpaper_host = FindWallpaperEngineHost(progman);
+    const HWND desktop_owner = wallpaper_host != nullptr ? wallpaper_host : progman;
 
     if (!saved_) {
       original_parent_ = GetParent(window_);
@@ -109,13 +149,12 @@ class DesktopLyricsPlugin {
       SetWindowLongPtrW(window_, GWL_EXSTYLE, ex_style);
     }
 
-    // Owned by Progman: the overlay stays above the desktop (and its icon
-    // view) while every normal window stays above the overlay. This is more
-    // stable than moving Progman behind the overlay, which Explorer undoes.
-    // Re-applied on every attach so an Explorer restart picks up the new
-    // Progman automatically.
+    // On a normal desktop Progman is the owner. Wallpaper Engine inserts its
+    // own rendering surface below a WorkerW, so use that WorkerW as the owner
+    // and place the lyrics at the top of its owned window band. Normal windows
+    // remain above the overlay in both cases.
     SetWindowLongPtrW(window_, GWLP_HWNDPARENT,
-                      reinterpret_cast<LONG_PTR>(progman));
+                      reinterpret_cast<LONG_PTR>(desktop_owner));
 
     MONITORINFO monitor = {};
     monitor.cbSize = sizeof(monitor);
@@ -142,10 +181,12 @@ class DesktopLyricsPlugin {
     x = std::max(work_left, std::min(x, work_right - width));
     y = std::max(work_top, std::min(y, work_bottom - height));
 
-    // HWND_BOTTOM keeps the overlay at the bottom of the normal window band;
-    // its Progman owner keeps it above the desktop. Every normal window stays
-    // above it.
-    SetWindowPos(window_, HWND_BOTTOM, x, y, width, height,
+    // Keep the regular desktop overlay at the bottom of the normal window band.
+    // With Wallpaper Engine, HWND_TOP is scoped to the WorkerW-owned band and
+    // therefore places the lyrics above the wallpaper surface while normal
+    // application windows remain above the overlay.
+    const HWND z_order = wallpaper_host != nullptr ? HWND_TOP : HWND_BOTTOM;
+    SetWindowPos(window_, z_order, x, y, width, height,
                  SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     ShowWindow(window_, SW_SHOWNOACTIVATE);
     SetClickThrough(window_);

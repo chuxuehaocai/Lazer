@@ -10,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'l10n/app_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:window_manager/window_manager.dart';
 import 'theme/lazer_theme.dart';
 import 'theme/shape_scale.dart';
 import 'utils/system_http.dart';
@@ -136,7 +137,12 @@ Future<void> main(List<String> args) async {
         await runConsoleWindow(args[1]);
         return;
       }
-      if (await _runLyricsOverlay(args)) return;
+      if (args.isNotEmpty && args.first == 'multi_window') {
+        if (await _runLyricsOverlay(args)) return;
+        AppLog.shared.record('multi-window child rejected its launch payload');
+        await _closeRejectedMultiWindow(args);
+        return;
+      }
       // Queue playback hands the next track to libmpv while the current one is
       // still playing, but mpv only opens that entry early with
       // `--prefetch-playlist`. Without it a streamed boundary waits for the
@@ -327,6 +333,16 @@ Future<bool> _runLyricsOverlay(List<String> args) async {
       writeCrashDump(_activeAppState, error, stack, phase: 'lyrics_overlay'),
     );
     return false;
+  }
+}
+
+Future<void> _closeRejectedMultiWindow(List<String> args) async {
+  if (args.length < 2) return;
+  try {
+    await windowManager.ensureInitialized();
+    await windowManager.close();
+  } catch (error, stack) {
+    AppLog.shared.record('multi-window child close failed: $error\n$stack');
   }
 }
 

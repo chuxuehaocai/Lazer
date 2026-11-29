@@ -152,8 +152,13 @@ Future<void> _configureOverlayWindow(LyricsOverlayLaunch launch) async {
           skipTaskbar: true,
         ),
       );
-      final bool attached = Platform.isWindows && await _attachToDesktop();
+      final bool attached = Platform.isWindows
+          ? await _attachToDesktopWithRetry()
+          : false;
       if (!attached) {
+        AppLog.shared.record(
+          'desktop lyrics attach failed; using the temporary bottom fallback',
+        );
         // Explorer did not accept the desktop placement. Keep a normal,
         // click-through bottom window instead of an always-on-bottom window:
         // HWND_BOTTOM sits below Progman on Windows 11 and would be invisible.
@@ -244,16 +249,32 @@ Future<void> _rememberFloatingSeat() async {
 
 Future<bool> _attachToDesktop() async {
   try {
-    return await const MethodChannel(
+    final bool attached =
+        await const MethodChannel(
           kDesktopLyricsChannel,
         ).invokeMethod<bool>('attachToDesktop') ??
         false;
-  } on MissingPluginException {
+    if (!attached) {
+      AppLog.shared.record('desktop lyrics attach returned false');
+    }
+    return attached;
+  } on MissingPluginException catch (error) {
+    AppLog.shared.record('desktop lyrics attach unavailable: $error');
     return false;
   } catch (error) {
     AppLog.shared.record('desktop lyrics attach: $error');
     return false;
   }
+}
+
+Future<bool> _attachToDesktopWithRetry() async {
+  for (int attempt = 0; attempt < 3; attempt++) {
+    if (await _attachToDesktop()) return true;
+    if (attempt < 2) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+  }
+  return false;
 }
 
 class LyricsOverlayApp extends StatefulWidget {
