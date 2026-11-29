@@ -103,6 +103,7 @@ end
 | `host.websocket({operation, id, url, data, timeoutMs})` | 打开、发送、接收或关闭 WebSocket；需要用户授予 WebSocket 连接权限 |
 | `host.websocket_server({operation, id, host, port, path, clientId, data, timeoutMs})` | 原生客户端监听 WebSocket 服务；需要声明监听地址并由用户独立授予服务端权限 |
 | `host.crypto({operation=..., ...})` | `md5`、`sha1`、`sha256`、`hmac`、`base64`、`base64_decode`、`xor`、`zlib_inflate`、`zlib_deflate`、`krc_decode`、`aes`、`rsa_modpow` |
+| `host.drm({operation=..., ...})` | 二进制块解密：`aes_block`、`aes_samples`、`cenc_sample`、`rsa_decrypt`、`aes_cmac`、`constant_time_equals` |
 | `host.json_encode(value)` / `host.json_decode(text)` | JSON 编解码 |
 | `host.url_encode(text)` / `host.url_decode(text)` | URL 百分号编码与解码 |
 | `host.cookie_compact(text)` / `host.cookie_field(text, name)` | 规范化通用 Cookie Header、读取字段 |
@@ -451,6 +452,53 @@ end
 返回 `{status,headers,body}`，其中 body 是字符串，多个 Set-Cookie 用换行分隔。
 `host.crypto` 的 RSA 运算支持 `inputEncoding="utf8"` 和 `reverse=true`，用于原始 RSA
 模幂输入；默认输入为十六进制字符串。AES 支持 CBC/ECB 和 PKCS7 填充。
+
+### 二进制块解密 `host.drm`
+
+`host.crypto` 是按文本设计的：密钥是 UTF-8 字符串、载荷是 base64 或十六进制、AES 一律套
+PKCS7。这对请求签名够用，对媒体数据不行——内容密钥是 16 字节裸数据，载荷是文件里的字节区间，
+而且**绝不能套 PKCS7**：数据本身已经按块对齐，补或去填充会让后面每个样本都错位。
+
+`host.drm` 因此直接按字节工作，不填充、不带编码假设：
+
+| 操作 | 说明 |
+| --- | --- |
+| `aes_block` | `{key, mode="ecb"\|"cbc"\|"ctr", iv, data, encoding}` 单次块解密 |
+| `aes_samples` | `{key, mode, iv, samples=[...], encoding}` 同一密钥批量解密，复用密钥编排 |
+| `cenc_sample` | `{key, iv, data, subsamples=[[clear,encrypted],...]}` 解密一个 CENC 样本 |
+| `rsa_decrypt` | `{data, modulus, privateExponent, scheme="raw"\|"pkcs1"}` 原始模幂解密 |
+| `aes_cmac` | `{key, data}` 计算 AES-CMAC |
+| `constant_time_equals` | `{a, b}` 定长时间比较，用于许可证标签 |
+
+几个必须知道的行为：
+
+- **CBC/ECB 要求输入是块大小的整数倍**，否则返回错误而不是悄悄丢掉尾巴。
+- **CTR 接受任意长度**，这是 CENC 用它处理尾部不完整块的原因。
+- **`cenc_sample` 的 `subsamples` 是关键**：CENC 不加密整个样本，而是「N 字节明文、M 字节
+  密文」交替。省略 `subsamples` 时按整块处理。密文长度不是 16 的倍数时，尾部自动走 CTR，
+  这是 CENC 规范的要求。
+- **错误以 `{error="..."}` 返回，不抛异常**。宿主里抛出的 Dart 异常会直接拖垮整个 VM，
+  而不是变成可捕获的 Lua 错误；返回错误对象可以让插件自行降级。
+- 单次调用上限 8 MB。处理大文件请按样本切片，不要一次塞整个文件。
+
+```lua
+-- 解一个样本：16 字节明文 + 32 字节密文 + 16 字节明文
+local answer = host.drm({
+  operation = "cenc_sample",
+  key = "hex:2b7e151628aed2a6abf7158809cf4f3c",
+  iv = "hex:000102030405060708090a0b0c0d0e0f",
+  data = sample_bytes,            -- base64
+  subsamples = { { 16, 32 } },
+})
+if answer.error ~= nil then
+  host.log("warn", "decrypt failed", { reason = answer.error })
+  return { error = { code = 70 } }
+end
+local plain = answer.data           -- base64
+```
+
+载荷默认按 base64 解析。十六进制请写 `hex:` 前缀——不加前缀且长度不足 32 个字符的纯十六进制串
+会被当成 base64，因为全零缓冲区编码出来（`AAAA…`）本来也长得像十六进制，靠猜会截半。
 所有插件调用在自己的 Lua VM 中串行执行，并有时间上限；异常、超时和重启不会让插件访问 Dart 对象、Flutter Widget、文件路径、进程、动态库或其他插件。
 
 `host.info()` 返回的数据只描述当前插件和宿主能力，不包含账号 Cookie、令牌、签名 URL 或其他插件的数据。资源路径必须是安全的相对路径；资源在安装时从 ZIP 读入内存，插件不能通过它访问宿主目录。`host.log` 的消息会经过宿主脱敏，插件不应把凭据放进日志。

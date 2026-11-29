@@ -1,5 +1,6 @@
 import '../widgets/build_safe_state.dart';
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
@@ -2817,6 +2818,132 @@ class _PlayerPull implements PlayerPullDown {
   }
 }
 
+/// Draws playback progress around a cover's actual rounded-rectangle shape.
+class RoundedProgressIndicator extends StatelessWidget {
+  const RoundedProgressIndicator({
+    super.key,
+    required this.value,
+    required this.radius,
+    required this.strokeWidth,
+    required this.color,
+    required this.backgroundColor,
+  });
+
+  final double value;
+  final double radius;
+  final double strokeWidth;
+  final Color color;
+  final Color backgroundColor;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _RoundedProgressPainter(
+      value: value,
+      radius: radius,
+      strokeWidth: strokeWidth,
+      color: color,
+      backgroundColor: backgroundColor,
+    ),
+    child: const SizedBox.expand(),
+  );
+}
+
+class _RoundedProgressPainter extends CustomPainter {
+  const _RoundedProgressPainter({
+    required this.value,
+    required this.radius,
+    required this.strokeWidth,
+    required this.color,
+    required this.backgroundColor,
+  });
+
+  final double value;
+  final double radius;
+  final double strokeWidth;
+  final Color color;
+  final Color backgroundColor;
+
+  Path _path(Size size) {
+    final Rect rect = Rect.fromLTWH(
+      strokeWidth / 2,
+      strokeWidth / 2,
+      size.width - strokeWidth,
+      size.height - strokeWidth,
+    );
+    final double corner = math.min(
+      radius,
+      math.min(rect.width, rect.height) / 2,
+    );
+    final double left = rect.left;
+    final double right = rect.right;
+    final double top = rect.top;
+    final double bottom = rect.bottom;
+    final Path path = Path()..moveTo(rect.center.dx, top);
+    if (corner == 0) {
+      path
+        ..lineTo(right, top)
+        ..lineTo(right, bottom)
+        ..lineTo(left, bottom)
+        ..lineTo(left, top)
+        ..lineTo(rect.center.dx, top);
+      return path;
+    }
+    path
+      ..lineTo(right - corner, top)
+      ..arcToPoint(
+        Offset(right, top + corner),
+        radius: Radius.circular(corner),
+      )
+      ..lineTo(right, bottom - corner)
+      ..arcToPoint(
+        Offset(right - corner, bottom),
+        radius: Radius.circular(corner),
+      )
+      ..lineTo(left + corner, bottom)
+      ..arcToPoint(
+        Offset(left, bottom - corner),
+        radius: Radius.circular(corner),
+      )
+      ..lineTo(left, top + corner)
+      ..arcToPoint(
+        Offset(left + corner, top),
+        radius: Radius.circular(corner),
+      )
+      ..lineTo(rect.center.dx, top);
+    return path;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final Path path = _path(size);
+    final Paint background = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..color = backgroundColor;
+    final Paint foreground = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..color = color;
+    canvas.drawPath(path, background);
+    final double progress = value.clamp(0, 1);
+    if (progress == 0) return;
+    final metric = path.computeMetrics().first;
+    canvas.drawPath(
+      metric.extractPath(0, metric.length * progress),
+      foreground,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RoundedProgressPainter oldDelegate) =>
+      oldDelegate.value != value ||
+      oldDelegate.radius != radius ||
+      oldDelegate.strokeWidth != strokeWidth ||
+      oldDelegate.color != color ||
+      oldDelegate.backgroundColor != backgroundColor;
+}
+
 /// The phone's player entry shares one row with the navigation capsule.
 /// Position ticks update only the ring, leaving artwork and navigation intact.
 class _BottomTrackCover extends StatelessWidget {
@@ -2866,12 +2993,22 @@ class _BottomTrackCover extends StatelessWidget {
                     animation: TickerMode.valuesOf(context).enabled
                         ? state.all
                         : state,
-                    builder: (context, _) => CircularProgressIndicator(
-                      value: state.progress.clamp(0, 1),
-                      strokeWidth: 2.5,
-                      color: apple.accent,
-                      backgroundColor: apple.separator.withValues(alpha: .45),
-                    ),
+                    builder: (context, _) {
+                      final double coverRadius = math.min(
+                        11,
+                        AppleShape.cardRadiusOf(
+                          context,
+                          LazerThemeTokens.of(context),
+                        ),
+                      );
+                      return RoundedProgressIndicator(
+                        value: state.progress.clamp(0, 1),
+                        radius: coverRadius,
+                        strokeWidth: 2.5,
+                        color: apple.accent,
+                        backgroundColor: apple.separator.withValues(alpha: .45),
+                      );
+                    },
                   ),
                 ),
               ],

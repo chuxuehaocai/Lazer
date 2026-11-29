@@ -14,6 +14,7 @@ import 'package:lua_dardo_plus/lua.dart';
 import 'package:pointycastle/export.dart' as pc;
 
 import 'plugin_manifest.dart';
+import 'drm_host_api.dart';
 import 'plugin_colors.dart';
 import 'plugin_event_scheduler.dart';
 import 'plugin_data_access.dart' show pluginFrontendLua;
@@ -381,6 +382,13 @@ class _WebPluginHost {
       '_crypto',
       (state) => _crypt(Map<String, dynamic>.from(_read(state, 1) as Map)),
     );
+    // The same DRM handler the native runtime uses. One implementation means a
+    // plugin cannot behave differently depending on which build it runs in.
+    sync(
+      '_drm',
+      (state) =>
+          handleDrmRequest(Map<String, dynamic>.from(_read(state, 1) as Map)),
+    );
     sync('_module_source', (state) {
       final name = state.checkString(1)!;
       final path = '${name.replaceAll('.', '/')}.lua';
@@ -704,7 +712,7 @@ class _WebPluginHost {
         resource_keys = _resource_keys,
         read_resource = _resource, log = _log, random_hex = _random_hex,
         cookie_compact = _cookie_compact, cookie_field = _cookie_field,
-        cookie_merge = _cookie_merge, crypto = _crypto, http = _http,
+        cookie_merge = _cookie_merge, crypto = _crypto, http = _http, drm = _drm,
         http_json = _http_json,
         websocket = _websocket, websocket_server = _websocket_server,
         storage_get = _storage_get, storage_set = _storage_set,
@@ -820,6 +828,7 @@ class _WebPluginHost {
     'features': [
       'http',
       'crypto',
+      'drm',
       'storage',
       'resources',
       'player',

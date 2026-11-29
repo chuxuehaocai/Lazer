@@ -8,6 +8,8 @@ import 'package:lazer_nextgen/player/now_playing_page.dart';
 import 'package:lazer_nextgen/state/app_state.dart';
 import 'package:lazer_nextgen/state/ui_preferences.dart';
 import 'package:lazer_nextgen/theme/apple_design.dart';
+import 'package:lazer_nextgen/theme/lazer_theme.dart';
+import 'package:lazer_nextgen/theme/shape_scale.dart';
 import 'package:lazer_nextgen/ui/player_bar.dart';
 import 'package:lazer_nextgen/ui/shell.dart';
 import 'package:lazer_nextgen/ui/widgets.dart';
@@ -98,10 +100,10 @@ void main() {
           );
           final ring = find.descendant(
             of: cover,
-            matching: find.byType(CircularProgressIndicator),
+            matching: find.byType(RoundedProgressIndicator),
           );
           expect(
-            tester.widget<CircularProgressIndicator>(ring).color,
+            tester.widget<RoundedProgressIndicator>(ring).color,
             AppleSemanticColors.light.accent,
           );
           expect(tester.getSize(cover), const Size.square(48));
@@ -122,6 +124,48 @@ void main() {
         },
       );
     }
+  }
+
+  for (final double cornerPx in <double>[0, 8, 20]) {
+    testWidgets('bottom cover progress follows ${cornerPx}px corners', (
+      tester,
+    ) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(390, 850);
+      addTearDown(tester.view.reset);
+      final state = _PhoneState()
+        ..cornerFollowsTheme = false
+        ..cornerPx = cornerPx;
+      addTearDown(state.dispose);
+      await tester.pumpWidget(
+        _host(
+          AppleShape(
+            scale: AppleShape.resolve(
+              followTheme: state.cornerFollowsTheme,
+              customPx: state.cornerPx,
+              theme: LazerThemeTokens.mio,
+            ),
+            cardPx: state.cornerPx,
+            manual: !state.cornerFollowsTheme,
+            capsulePx: 0,
+            navBarPx: 0,
+            child: AppShell(state: state),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final cover = find.byKey(const ValueKey('bottom-track-cover'));
+      final ring = find.descendant(
+        of: cover,
+        matching: find.byType(RoundedProgressIndicator),
+      );
+      expect(
+        tester.widget<RoundedProgressIndicator>(ring).radius,
+        closeTo(cornerPx > 11 ? 11 : cornerPx, .01),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   }
 
   testWidgets('shell palette is the same on both sides of the phone breakpoint', (
@@ -213,7 +257,7 @@ void main() {
     final cover = find.byKey(const ValueKey('bottom-track-cover'));
     final ring = find.descendant(
       of: cover,
-      matching: find.byType(CircularProgressIndicator),
+      matching: find.byType(RoundedProgressIndicator),
     );
     final artwork = find.descendant(of: cover, matching: find.byType(AppCover));
     final navigationWidget = tester.widget(find.byType(CapsuleNavigationBar));
@@ -221,7 +265,7 @@ void main() {
 
     state.positionTicks.value = .4;
     await tester.pump();
-    expect(tester.widget<CircularProgressIndicator>(ring).value, .4);
+    expect(tester.widget<RoundedProgressIndicator>(ring).value, .4);
     expect(
       tester.widget(find.byType(CapsuleNavigationBar)),
       same(navigationWidget),
@@ -232,10 +276,10 @@ void main() {
     await tester.pump();
     state.positionTicks.value = .8;
     await tester.pump();
-    expect(tester.widget<CircularProgressIndicator>(ring).value, .4);
+    expect(tester.widget<RoundedProgressIndicator>(ring).value, .4);
     enabled.value = true;
     await tester.pump();
-    expect(tester.widget<CircularProgressIndicator>(ring).value, .8);
+    expect(tester.widget<RoundedProgressIndicator>(ring).value, .8);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

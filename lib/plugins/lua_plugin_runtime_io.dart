@@ -18,6 +18,7 @@ import 'plugin_event_scheduler.dart';
 import 'plugin_data_access.dart' show pluginFrontendLua;
 import 'plugin_sockets_io.dart';
 import 'plugin_websockets_io.dart';
+import 'drm_host_api.dart';
 import 'lua_console_evaluator.dart';
 import 'lua_vm_probe.dart';
 import '../diagnostics/app_log.dart';
@@ -825,6 +826,18 @@ class _PluginHost {
       '_crypto',
       (l) => _crypt(Map<String, dynamic>.from(_read(l, 1) as Map)),
     );
+    // DRM primitives. Kept off `_crypt` because that table speaks text with
+    // PKCS7 padding, while a media payload must never be padded.
+    //
+    // Failures are returned as `{error: "..."}`, not thrown. A Dart exception
+    // raised inside a synchronous host binding cannot be caught by the
+    // interpreter: it tears the VM down instead of surfacing as a Lua error, so
+    // a plugin passing a short IV would lose the whole runtime. `handleDrmRequest`
+    // therefore returns `{error: ...}` instead of throwing.
+    sync(
+      '_drm',
+      (l) => handleDrmRequest(Map<String, dynamic>.from(_read(l, 1) as Map)),
+    );
     sync('_module_source', (l) {
       final name = l.checkString(1)!;
       final path = '${name.replaceAll('.', '/')}.lua';
@@ -1083,6 +1096,7 @@ host = { json_encode = _json_encode, json_decode = _json_decode,
   cookie_compact = _cookie_compact, cookie_field = _cookie_field,
   cookie_merge = _cookie_merge,
   crypto = _crypto, http = _http, http_json = _http_json,
+  drm = _drm,
   websocket = _websocket, websocket_server = _websocket_server,
   socket = _socket, socket_server = _socket_server,
   storage_get = _storage_get, storage_set = _storage_set,
@@ -1188,6 +1202,7 @@ end
     'features': [
       'http',
       'crypto',
+      'drm',
       'storage',
       'resources',
       'player',
