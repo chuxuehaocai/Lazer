@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'build_safe_state.dart';
 import '../animation/apple_spring.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
@@ -109,10 +111,16 @@ class _WindowTitleAreaState extends State<WindowTitleArea>
   void _onStateChanged() => _syncPreventClose();
 
   void _syncPreventClose() {
+    // Keep the native close event in Flutter so the user can choose between
+    // exiting and continuing playback in the tray. The platform call is
+    // asynchronous, so a synchronous try/catch would leave channel failures
+    // as unhandled Future errors during a title-bar rebuild.
+    unawaited(_setPreventClose());
+  }
+
+  Future<void> _setPreventClose() async {
     try {
-      // Keep the native close event in Flutter so the user can choose between
-      // exiting and continuing playback in the tray.
-      windowManager.setPreventClose(true);
+      await windowManager.setPreventClose(true);
     } catch (_) {}
   }
 

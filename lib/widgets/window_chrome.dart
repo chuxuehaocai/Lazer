@@ -921,24 +921,39 @@ class _WindowChromeActionsState extends State<WindowChromeActions> {
     final reveal = layout?.reveal;
     final double width = _width;
     final bool television = TvScope.isActive(context);
-    if (layout?.inline != true || reveal == null || television) {
+    if (television) {
       _register(null, 0, false);
       // A television reads its controls from ten feet, so it keeps the player's
-      // own toolbar: the player's ink and 24 dp glyphs instead of the capsule's
-      // 18 dp ones.
-      if (television) return _pageToolbar(context);
+      // own toolbar and does not need a root-overlay portal.
+      return _pageToolbar(context);
+    }
+    final bool inlinePortal = layout?.inline == true && reveal != null;
+    if (!inlinePortal) {
+      _register(null, 0, false);
       // A classic title bar owns the window's strip, so the page draws the
-      // capsule itself. It is the same surface the frame floats in Inline mode —
-      // one pill height, one radius, one tint, one hover language.
-      return _pageCapsule(
+      // capsule itself.
+      final Widget page = _pageCapsule(
         context,
         layout?.capsule ?? WindowChromeCapsuleStyle.defaults,
         layout?.chromeTheme ?? Theme.of(context),
       );
+      // Keep the portal mounted while the title-bar style changes. Removing a
+      // shown OverlayPortal from the tree leaves its controller attached to the
+      // root overlay, and reattaching it during the next mode switch can race
+      // overlay and semantics updates. The page owns the visible controls here,
+      // while the persistent portal contributes an empty overlay.
+      return OverlayPortal(
+        controller: _portal,
+        overlayLocation: OverlayChildLocation.rootOverlay,
+        overlayChildBuilder: (_) => const SizedBox.shrink(),
+        child: page,
+      );
     }
+    final WindowChromeScope activeLayout = layout!;
+    final Animation<double> activeReveal = reveal;
     final bool routeCurrent = ModalRoute.isCurrentOf(context) ?? true;
     _register(
-      layout!.controller,
+      activeLayout.controller,
       width,
       routeCurrent && (widget.active ?? true),
     );
@@ -949,11 +964,11 @@ class _WindowChromeActionsState extends State<WindowChromeActions> {
       // only rebuilds when the answer actually changed.
       WidgetsBinding.instance.addPostFrameCallback((_) => _measureLeading());
     }
-    final WindowChromeController chrome = layout.controller;
+    final WindowChromeController chrome = activeLayout.controller;
     // Repaints for the capsule's own unfold, for a handover's frames, and
     // whenever the set that owns the extension changes.
     final Listenable signals = Listenable.merge(<Listenable?>[
-      reveal,
+      activeReveal,
       chrome.handover,
       chrome,
     ]);
@@ -970,14 +985,14 @@ class _WindowChromeActionsState extends State<WindowChromeActions> {
         child: Offstage(
           offstage: !routeCurrent,
           child: Theme(
-            data: layout.chromeTheme ?? Theme.of(context),
+            data: activeLayout.chromeTheme ?? Theme.of(context),
             child: Listener(
               onPointerDown: (event) =>
-                  layout.controller.pointerDown(event.pointer),
+                  activeLayout.controller.pointerDown(event.pointer),
               onPointerUp: (event) =>
-                  layout.controller.pointerUp(event.pointer),
+                  activeLayout.controller.pointerUp(event.pointer),
               onPointerCancel: (event) =>
-                  layout.controller.pointerUp(event.pointer),
+                  activeLayout.controller.pointerUp(event.pointer),
               child: AnimatedBuilder(
                 animation: signals,
                 builder: (context, _) {
@@ -985,10 +1000,10 @@ class _WindowChromeActionsState extends State<WindowChromeActions> {
                   // previous owner walks out first and the next one only then
                   // arrives, so two sets never share this slot.
                   final double presence = chrome.presenceOf(this);
-                  final double progress = (1 - reveal.value) * presence;
+                  final double progress = (1 - activeReveal.value) * presence;
                   final bool interactive =
                       (widget.playerDriven
-                          ? layout.controller.playerPresented
+                          ? activeLayout.controller.playerPresented
                           : true) &&
                       progress >= .95 &&
                       routeCurrent &&
@@ -1133,12 +1148,21 @@ class _WindowChromeCollapseState extends State<WindowChromeCollapse> {
   Widget build(BuildContext context) {
     final layout = WindowChromeScope.maybeLayoutOf(context);
     final reveal = layout?.reveal;
-    if (layout == null ||
-        !layout.inline ||
-        reveal == null ||
-        TvScope.isActive(context)) {
-      return widget.child;
+    if (TvScope.isActive(context)) return widget.child;
+    final bool inlinePortal = layout?.inline == true && reveal != null;
+    if (!inlinePortal) {
+      // Keep the controller attached to one portal while the title-bar style
+      // changes. The page child remains visible in classic and TV layouts,
+      // while the persistent portal has no overlay content.
+      return OverlayPortal(
+        controller: _portal,
+        overlayLocation: OverlayChildLocation.rootOverlay,
+        overlayChildBuilder: (_) => const SizedBox.shrink(),
+        child: widget.child,
+      );
     }
+    final WindowChromeScope activeLayout = layout!;
+    final Animation<double> activeReveal = reveal;
     final bool routeCurrent = ModalRoute.isCurrentOf(context) ?? true;
     return OverlayPortal(
       controller: _portal,
@@ -1150,16 +1174,17 @@ class _WindowChromeCollapseState extends State<WindowChromeCollapse> {
           offstage: !routeCurrent,
           child: Listener(
             onPointerDown: (event) =>
-                layout.controller.pointerDown(event.pointer),
-            onPointerUp: (event) => layout.controller.pointerUp(event.pointer),
+                activeLayout.controller.pointerDown(event.pointer),
+            onPointerUp: (event) =>
+                activeLayout.controller.pointerUp(event.pointer),
             onPointerCancel: (event) =>
-                layout.controller.pointerUp(event.pointer),
+                activeLayout.controller.pointerUp(event.pointer),
             child: AnimatedBuilder(
-              animation: reveal,
+              animation: activeReveal,
               builder: (context, child) {
-                final double progress = 1 - reveal.value;
+                final double progress = 1 - activeReveal.value;
                 final bool active =
-                    layout.controller.playerPresented &&
+                    activeLayout.controller.playerPresented &&
                     progress > 0 &&
                     routeCurrent;
                 return ExcludeFocus(

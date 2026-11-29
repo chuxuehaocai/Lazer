@@ -561,6 +561,34 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
+  testWidgets('switching title bar styles keeps player portals mounted', (
+    tester,
+  ) async {
+    final harness = _PlayerFrameHarness(tester);
+    try {
+      await harness.mount();
+      for (final style in <DesktopTitleBarStyle>[
+        DesktopTitleBarStyle.classic,
+        DesktopTitleBarStyle.inline,
+        DesktopTitleBarStyle.classic,
+        DesktopTitleBarStyle.inline,
+      ]) {
+        await harness.state.setTitleBarStyle(style);
+        await tester.pumpAndSettle();
+        expect(find.byType(WindowTitleArea), findsOneWidget);
+        expect(find.byKey(_minimizeKey).hitTestable(), findsOneWidget);
+        expect(find.byKey(_actionsKey).hitTestable(), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('desktop-close')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    } finally {
+      await harness.dispose();
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('the page capsule follows the listener capsule settings', (
     tester,
   ) async {
