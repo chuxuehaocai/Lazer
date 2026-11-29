@@ -765,7 +765,11 @@ class _WindowChromeActionsState extends State<WindowChromeActions> {
   /// Measures the page's own command row so the capsule extends by what the
   /// command actually needs instead of a fixed slot per action. Two short rows
   /// ("插件市场" and "导入 ZIP") were reserving twice the width they painted in.
-  final GlobalKey _leadingKey = GlobalKey();
+  // Inline and classic modes can be rebuilt in the same frame while the root
+  // theme is replaced. Separate keys keep the measured leading widget unique
+  // while Flutter moves the action row between the root overlay and page.
+  final GlobalKey _inlineLeadingKey = GlobalKey();
+  final GlobalKey _pageLeadingKey = GlobalKey();
   double? _leadingExtent;
 
   /// The command's own width: what it measured, capped by what the page asked
@@ -781,9 +785,9 @@ class _WindowChromeActionsState extends State<WindowChromeActions> {
       kWindowChromeButtonWidth * widget.children.length +
       (widget.leading == null ? 0 : _leadingWidth + kWindowChromeActionDivider);
 
-  void _measureLeading() {
+  void _measureLeading(GlobalKey key) {
     if (widget.leading == null || !mounted) return;
-    final box = _leadingKey.currentContext?.findRenderObject();
+    final box = key.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return;
     final double extent = box.size.width;
     if (extent <= 0) return;
@@ -842,7 +846,9 @@ class _WindowChromeActionsState extends State<WindowChromeActions> {
     ThemeData chromeTheme,
   ) {
     if (widget.leading != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _measureLeading());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _measureLeading(_pageLeadingKey),
+      );
     }
     return Theme(
       data: chromeTheme,
@@ -864,7 +870,7 @@ class _WindowChromeActionsState extends State<WindowChromeActions> {
                           maxWidth: widget.leadingWidth,
                           alignment: Alignment.center,
                           child: KeyedSubtree(
-                            key: _leadingKey,
+                            key: _pageLeadingKey,
                             child: widget.leading!,
                           ),
                         ),
@@ -962,7 +968,9 @@ class _WindowChromeActionsState extends State<WindowChromeActions> {
       // label ("导入 ZIP" → "正在导入…") follows. The reading is taken against
       // the declared width, so it cannot depend on the row it produces, and it
       // only rebuilds when the answer actually changed.
-      WidgetsBinding.instance.addPostFrameCallback((_) => _measureLeading());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _measureLeading(_inlineLeadingKey),
+      );
     }
     final WindowChromeController chrome = activeLayout.controller;
     // Repaints for the capsule's own unfold, for a handover's frames, and
@@ -1066,7 +1074,7 @@ class _WindowChromeActionsState extends State<WindowChromeActions> {
                                                         widget.leadingWidth,
                                                     alignment: Alignment.center,
                                                     child: KeyedSubtree(
-                                                      key: _leadingKey,
+                                                      key: _inlineLeadingKey,
                                                       child: widget.leading!,
                                                     ),
                                                   ),
