@@ -749,7 +749,18 @@ ThemeData buildAppleTheme({
       trackOutlineColor: const WidgetStatePropertyAll<Color?>(
         Colors.transparent,
       ),
-      overlayColor: WidgetStatePropertyAll<Color?>(apple.fill),
+      // Hover and press draw no state layer. Material paints a 40px disc
+      // behind the thumb; a skin whose `fill` is an opaque paper tone (the
+      // parchment skins use oatWarm) turns that disc into a solid ring clamped
+      // to the track, so hovering a switch reads as a fat outline instead of
+      // feedback. The thumb and track colours already carry the state.
+      // Keyboard focus keeps a faint accent tint so the switch stays findable
+      // without a pointer.
+      overlayColor: WidgetStateProperty.resolveWith<Color?>(
+        (Set<WidgetState> states) => states.contains(WidgetState.focused)
+            ? apple.accent.withValues(alpha: .12)
+            : Colors.transparent,
+      ),
     ),
     sliderTheme: SliderThemeData(
       trackHeight: 4,
