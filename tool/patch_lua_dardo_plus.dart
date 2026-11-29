@@ -130,10 +130,11 @@ void _patchLuaState(String path) {
 
 void _patchStringLibrary(String path) {
   final file = File(path);
-  final source = file.readAsStringSync();
-  if (source.contains("ls.pushString(s.split('').reversed.join());")) return;
+  var source = file.readAsStringSync();
+  var changed = false;
 
-  const original = '''    var strLen = s.length;
+  if (!source.contains("ls.pushString(s.split('').reversed.join());")) {
+    const original = '''    var strLen = s.length;
     if (strLen > 1) {
       var a = [];
       for (var i = 0; i < strLen; i++) {
@@ -142,9 +143,80 @@ void _patchStringLibrary(String path) {
       ls.pushString(a.join());
     }
     ''';
-  const replacement = '''    ls.pushString(s.split('').reversed.join());
+    const replacement = '''    ls.pushString(s.split('').reversed.join());
     ''';
-  file.writeAsStringSync(_replaceOnce(source, original, replacement, path));
+    source = _replaceOnce(source, original, replacement, path);
+    changed = true;
+  }
+
+  // The hosted gmatch advances `s` with `lastIndexOf(last) + length + 1`.
+  // That walks past the end for values like "6:30" (it yields "6", then tries
+  // to read past "30"), throwing RangeError inside the Lua call. Lazer wraps
+  // that as a plugin failure, so every plugin parsing durations or lyric lines
+  // with gmatch breaks. Pre-compute the matches once with Dart's RegExp and
+  // hand them out in order instead.
+  if (!source.contains('Pre-compute every match once.')) {
+    const gmatchOriginal = '''  static int _strGmatch(LuaState ls) {
+    var s = ls.checkString(1);
+    var pattern = ls.checkString(2);
+
+    Function gmatchAux = (LuaState ls) {
+      var captures = match(s, pattern!, 1);
+      if (captures != null) {
+        String? last;
+        for (var i = 0; i < captures.length; i++) {
+          ls.pushString(captures[i]);
+          if (i == captures.length - 1) {
+            last = captures[i];
+          }
+        }
+        s = s!.substring(s!.lastIndexOf(last!) + last.length + 1);
+        return captures.length;
+      } else {
+        return 0;
+      }
+    };
+
+    ls.pushDartFunction(gmatchAux as int Function(LuaState));
+    return 1;
+  }''';
+    const gmatchReplacement = '''  static int _strGmatch(LuaState ls) {
+    final s = ls.checkString(1);
+    final pattern = ls.checkString(2);
+
+    // Pre-compute every match once. The upstream implementation advanced `s`
+    // with lastIndexOf(last) + length + 1, which walks past the end for values
+    // like "6:30" and throws RangeError inside the Lua call.
+    final matches = RegExp(pattern!).allMatches(s!).toList();
+    var index = 0;
+
+    Function gmatchAux = (LuaState ls) {
+      if (index >= matches.length) return 0;
+      final match = matches[index++];
+      final groups = match.groupCount;
+      if (groups == 0) {
+        ls.pushString(match.group(0)!);
+        return 1;
+      }
+      for (var i = 1; i <= groups; i++) {
+        final group = match.group(i);
+        if (group == null) {
+          ls.pushNil();
+        } else {
+          ls.pushString(group);
+        }
+      }
+      return groups;
+    };
+
+    ls.pushDartFunction(gmatchAux as int Function(LuaState));
+    return 1;
+  }''';
+    source = _replaceOnce(source, gmatchOriginal, gmatchReplacement, path);
+    changed = true;
+  }
+
+  if (changed) file.writeAsStringSync(source);
 }
 
 String _replaceOnce(
