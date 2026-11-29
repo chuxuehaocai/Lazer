@@ -15,7 +15,7 @@ upload the following **Artifacts**. Each binary/archive has its own SHA-256 file
 | --- | --- |
 | `Lazer-Windows-x86_64` | ZIP with EXE, native audio engine, FFmpeg, resources and the MSVC runtime |
 | `Lazer-macOS-aarch64` | ZIP with an Apple Silicon App and native audio engine |
-| `Lazer-Linux-x86_64` | x86_64 AppImage with GTK, libmpv and the native audio engine |
+| `Lazer-Linux-x86_64` | x86_64 AppImage, `.deb`, `.rpm` and `.tar.gz`, all with GTK, libmpv and the native audio engine |
 | `Lazer-Linux-aarch64` | ARM64 AppImage with GTK, libmpv and the native audio engine |
 | `Lazer-Android-universal` | Universal release APK signed with the release key from repository secrets |
 | `Lazer-iOS-aarch64` | Unsigned device IPA containing `Payload/Runner.app` |
@@ -23,6 +23,12 @@ upload the following **Artifacts**. Each binary/archive has its own SHA-256 file
 All artifact names follow `Lazer-<OS>-<Arch>`. `universal` denotes a multi-architecture
 package. The macOS archives preserve executable permissions and framework symlinks.
 Architecture checks run before packaging. IPA builds explicitly disable code signing.
+
+The Linux x86_64 job produces four formats from a single linuxdeploy AppDir, so the
+AppImage, tar.gz, deb and rpm carry the same bytes. ARM64 keeps shipping only an
+AppImage. See [linux-packages-plan.md](linux-packages-plan.md) for the install
+layout, the version mapping and why libmpv is bundled instead of declared as a
+dependency.
 
 ## Native audio engine
 
@@ -143,7 +149,10 @@ See [updates.md](updates.md) for the client-side rules.
 
 Linux packaging pins linuxdeploy and its GTK helper, checks the packaging tool's
 SHA-256, and explicitly bundles libmpv because it is loaded through FFI. Each
-AppImage must start under Xvfb and a session D-Bus before it is uploaded.
+AppImage must start under Xvfb and a session D-Bus before it is uploaded. The
+x86_64 job then repacks the same AppDir as `tar.gz`, `deb` and `rpm`
+(`ci/package-linux-x64.sh`, needs `dpkg-dev`, `rpm` and `cpio`), installs the deb
+on the runner and starts the packaged `lazer` launcher before uploading.
 
 ## Downloading
 
@@ -153,7 +162,10 @@ the artifacts to their GitHub Release; the release job has write access only to
 download its workflow artifacts and publish that release.
 
 Extract the whole Windows ZIP before launching the EXE. Downloaded AppImages need
-`chmod +x`. macOS Apps are ad-hoc signed, not Developer ID signed/notarized. The
+`chmod +x`. Install the Linux packages with `sudo dpkg -i` or `sudo dnf install`;
+they place the app in `/opt/lazer` and add `/usr/bin/lazer`, and uninstalling
+removes both. The tar.gz is portable: extract it and run `./Lazer/AppRun`.
+macOS Apps are ad-hoc signed, not Developer ID signed/notarized. The
 unsigned IPA needs your own signing before installation.
 For per-target provisioning profiles and Windows/macOS signing commands, see
 [iOS signing and installation](ios-widget-and-resigning.md).

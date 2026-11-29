@@ -145,12 +145,17 @@ vercel project protection disable lazer_demo --sso --yes
 | `Lazer-Windows-x86_64.zip` | EXE、依赖库、资源与 Visual C++ 运行库 |
 | `Lazer-macOS-aarch64.zip` | Apple Silicon App |
 | `Lazer-Linux-x86_64.AppImage` | Linux x86_64，包含 GTK 与 libmpv |
-| `Lazer-Linux-aarch64.AppImage` | Linux ARM64，使用原生 ARM runner 构建 |
+| `Lazer-Linux-x86_64.deb` | Debian/Ubuntu 安装包，装到 `/opt/lazer`，自带 GTK、libmpv 与原生音频引擎 |
+| `Lazer-Linux-x86_64.rpm` | Fedora/RHEL/openSUSE 安装包，内容与 deb 相同 |
+| `Lazer-Linux-x86_64.tar.gz` | Linux x86_64 便携包，解压后运行 `./Lazer/AppRun` |
+| `Lazer-Linux-aarch64.AppImage` | Linux ARM64，使用原生 ARM runner 构建（仅提供 AppImage） |
 | `Lazer-Android-universal.apk` | 通用 APK，使用仓库密钥库中的发布签名（详见[构建说明](docs/builds.md#android-release-signing)） |
 | `Lazer-iOS-aarch64.ipa` | 未签名的 iOS 真机 IPA |
 
 构建完成后，在对应运行页面的 **Artifacts** 中下载，需登录 GitHub，保留 30 天。
 Windows 请完整解压后运行；AppImage 下载后先 `chmod +x`；
+deb/rpm 用 `sudo dpkg -i` 或 `sudo dnf install` 安装，卸载后不会残留
+`/opt/lazer`；tar.gz 解压即可用。
 macOS 包使用 ad-hoc 签名，IPA 需要自行签名后安装。
 
 更多说明书：[构建说明](docs/builds.md) · [系统媒体控件](docs/system-media.md) · [正在播放](docs/now-playing.md) · [定时停止](docs/scheduled-pause.md) · [车机形态](docs/car-head-unit.md) · [大屏幕模式（Android TV）](docs/android-tv.md) · [Lua 插件开发](https://lazer.naominet.dev/docs)（[运行时实现说明](docs/lua-plugins.md)） · [音乐平台架构](docs/music-gateways.md) · [网络源](docs/network-sources.md) · [统一界面](docs/ui.md) · [第三方声明](THIRD-PARTY-NOTICES.md)

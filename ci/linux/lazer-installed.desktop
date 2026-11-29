@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lazer
+Comment=Music player
+Exec=lazer
+Icon=lazer
+Categories=AudioVideo;Audio;Music;
+Terminal=false
+StartupWMClass=dev.naominet.lazer

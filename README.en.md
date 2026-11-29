@@ -162,14 +162,19 @@ marked as pre-releases. Output filenames follow `Lazer-<OS>-<Arch>`.
 | `Lazer-Windows-x86_64.zip` | EXE, DLLs, resources and Visual C++ runtime |
 | `Lazer-macOS-aarch64.zip` | Apple Silicon App |
 | `Lazer-Linux-x86_64.AppImage` | Linux x86_64, including GTK and libmpv |
-| `Lazer-Linux-aarch64.AppImage` | Linux ARM64 built on a native ARM runner |
+| `Lazer-Linux-x86_64.deb` | Debian/Ubuntu package, installs to `/opt/lazer` with GTK, libmpv and the native audio engine bundled |
+| `Lazer-Linux-x86_64.rpm` | Fedora/RHEL/openSUSE package with the same contents as the deb |
+| `Lazer-Linux-x86_64.tar.gz` | Linux x86_64 portable archive; extract and run `./Lazer/AppRun` |
+| `Lazer-Linux-aarch64.AppImage` | Linux ARM64 built on a native ARM runner (AppImage only) |
 | `Lazer-Android-universal.apk` | Universal APK signed with the release key from repository secrets (see [build details](docs/builds.md#android-release-signing)) |
 | `Lazer-iOS-aarch64.ipa` | Unsigned device IPA |
 
 Download from a completed run's **Artifacts** section while signed in to GitHub;
 artifacts are retained for 30 days. Extract the complete Windows ZIP before
-launching its EXE, run `chmod +x` on a downloaded AppImage, and note that macOS
-Apps are ad-hoc signed while the IPA needs your own signing.
+launching its EXE, run `chmod +x` on a downloaded AppImage, install the deb/rpm
+with `sudo dpkg -i` or `sudo dnf install` (removal leaves no `/opt/lazer`
+behind), and note that macOS Apps are ad-hoc signed while the IPA needs your own
+signing.
 
 More documentation: [build details](docs/builds.md) · [system media](docs/system-media.md) · [now playing](docs/now-playing.md) · [scheduled pause](docs/scheduled-pause.md) · [car head unit](docs/car-head-unit.md) · [large screen mode (Android TV)](docs/android-tv.md) · [plugin development](https://lazer.naominet.dev/docs) ([runtime notes](docs/lua-plugins.md)) · [QR sign-in](docs/login-qr.md) · [SMS sign-in](docs/login-sms.md) · [password sign-in](docs/login-password.md) · [unified interface](docs/ui.md) · [network sources](docs/network-sources.md) · [third-party notices](THIRD-PARTY-NOTICES.md)
 

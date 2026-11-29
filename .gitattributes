@@ -1,7 +1,9 @@
 # Packaging entry points must remain executable POSIX scripts on Linux runners.
 *.sh text eol=lf
 ci/linux/AppRun text eol=lf
+ci/linux/*.desktop text eol=lf
 *.yml text eol=lf
+ci/render-release-notes.py text eol=lf
 # Preserve the supplied reference's exact bytes, including personnel spacing.
 assets/easter_eggs/still_alive/source.py -text -whitespace
 assets/easter_eggs/still_alive/SOURCE_README.md -text -whitespace
