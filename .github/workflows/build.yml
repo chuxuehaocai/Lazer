@@ -383,7 +383,7 @@ jobs:
             clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
             libmpv-dev libayatana-appindicator3-dev libgdk-pixbuf2.0-dev \
             librsvg2-dev patchelf file desktop-file-utils fuse libfuse2 nasm \
-            libasound2-dev \
+            libasound2-dev dpkg-dev rpm cpio \
             xvfb dbus-x11
       - if: matrix.arch == 'x86_64'
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -484,6 +484,62 @@ jobs:
           if grep -Eq 'Unhandled exception|error while loading shared libraries|Cannot find libmpv' build/appimage-smoke.log; then
             exit 1
           fi
+      - name: Package tar.gz, deb and rpm from the same AppDir
+        if: matrix.arch == 'x86_64'
+        shell: bash
+        run: bash ci/package-linux-x64.sh x86_64
+      - name: Check the installed package layout starts
+        if: matrix.arch == 'x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Install the deb for real, then start the packaged launcher so the
+          # /opt/lazer + /usr/bin/lazer shim is exercised rather than only the
+          # extracted AppDir. The runner already carries GTK, libmpv and Xvfb,
+          # and the payload is self-contained, so a window reaches the 15s
+          # timeout exactly like the AppImage smoke test.
+          sudo dpkg -i dist/Lazer-Linux-x86_64.deb
+          test -x /usr/bin/lazer
+          test -x /opt/lazer/AppRun
+          test -f /usr/share/applications/lazer.desktop
+          for size in 16 32 64 128 256 512; do
+            test -f "/usr/share/icons/hicolor/${size}x${size}/apps/lazer.png"
+          done
+          set +e
+          timeout --signal=TERM 15s dbus-run-session -- xvfb-run -a \
+            lazer > build/installed-smoke.log 2>&1
+          result=$?
+          set -e
+          cat build/installed-smoke.log
+          test "$result" -eq 124
+          if grep -Eq 'Unhandled exception|error while loading shared libraries|Cannot find libmpv' build/installed-smoke.log; then
+            exit 1
+          fi
+          sudo dpkg -r lazer
+          test ! -e /opt/lazer
+          test ! -e /usr/bin/lazer
+          test ! -e /usr/share/applications/lazer.desktop
+      - name: Verify the rpm installs on Fedora
+        if: matrix.arch == 'x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # rpmbuild only proves the spec parses; installing the package on a
+          # real rpm distribution proves the %files list and the /opt/lazer
+          # ownership do not collide with the base system.
+          docker run --rm \
+            --volume "$PWD/dist/Lazer-Linux-x86_64.rpm:/tmp/lazer.rpm:ro" \
+            fedora:latest \
+            bash -c 'set -euo pipefail
+              dnf install -y /tmp/lazer.rpm
+              test -x /usr/bin/lazer
+              test -x /opt/lazer/AppRun
+              test -f /usr/share/applications/lazer.desktop
+              rpm -q lazer
+              dnf remove -y lazer
+              test ! -e /opt/lazer
+              test ! -e /usr/bin/lazer'
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Lazer-Linux-${{ matrix.arch }}
@@ -673,6 +729,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The release notes renderer reads the tag list and the commit log
+          # since the previous tag, so this job needs the full history.
+          fetch-depth: 0
       - name: Download all platform artifacts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -688,17 +747,47 @@ jobs:
           # uploaded archive itself, so a package step that dropped it between
           # the build tree and the artifact cannot reach a release.
           zips=(release-assets/Lazer-Windows-*/*.zip release-assets/Lazer-macOS-*/*.zip)
+          tarballs=(release-assets/Lazer-Linux-*/*.tar.gz)
+          debs=(release-assets/Lazer-Linux-*/*.deb)
+          rpms=(release-assets/Lazer-Linux-*/*.rpm)
           test "${#zips[@]}" -gt 0 || { echo "::error::no desktop archives were uploaded"; exit 1; }
-          for zip in "${zips[@]}"; do
-            listing="$(unzip -l "$zip")"
+          test "${#tarballs[@]}" -gt 0 || { echo "::error::no Linux tar.gz was uploaded"; exit 1; }
+          test "${#debs[@]}" -gt 0 || { echo "::error::no Linux deb was uploaded"; exit 1; }
+          test "${#rpms[@]}" -gt 0 || { echo "::error::no Linux rpm was uploaded"; exit 1; }
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          check_engine() {
+            local archive=$1 listing=$2
             for component in lazer-audio lazer-audio-bridge avcodec avformat avutil swresample; do
-              if ! grep -q "$component" <<< "$listing"; then
-                echo "::error::$zip carries no $component"
+              if ! grep -q "$component" <<<"$listing"; then
+                echo "::error::$archive carries no $component"
                 exit 1
               fi
             done
-            echo "$zip carries the native engine"
+            if ! grep -q 'libmpv\.so' <<<"$listing"; then
+              echo "::error::$archive carries no libmpv"
+              exit 1
+            fi
+            echo "$archive carries the native engine"
+          }
+          for zip in "${zips[@]}"; do
+            check_engine "$zip" "$(unzip -l "$zip")"
           done
+          for tgz in "${tarballs[@]}"; do
+            check_engine "$tgz" "$(tar -tzf "$tgz")"
+          done
+          for deb in "${debs[@]}"; do
+            check_engine "$deb" "$(dpkg-deb -c "$deb")"
+          done
+          for rpm in "${rpms[@]}"; do
+            check_engine "$rpm" "$(rpm -qlp "$rpm")"
+          done
+          # The Linux formats must agree on the payload, so a release never
+          # ships a deb whose engine differs from the AppImage next to it.
+          tarball_engine=$(tar -tzf "${tarballs[0]}" | grep -E 'liblazer-audio(-bridge)?\.so$' | sort)
+          deb_engine=$(dpkg-deb -c "${debs[0]}" | grep -E 'liblazer-audio(-bridge)?\.so$' | awk '{print $NF}' | xargs -n1 basename | sort)
+          test "$(basename -a <<<"$tarball_engine" | tr '\n' ' ')" = "$(tr '\n' ' ' <<<"$deb_engine")" \
+            || { echo "::error::tar.gz and deb carry different native engines"; exit 1; }
       - name: Verify release archives exclude FFmpeg source and notices
         run: python3 ci/verify-package-contents.py release-assets
       - name: Stage versioned release assets
@@ -718,6 +807,20 @@ jobs:
             cp -v "$file" "staged-release-assets/$new_name"
             (cd staged-release-assets && sha256sum "$new_name" > "${new_name}.sha256")
           done
+      - name: Render release notes from the template
+        shell: bash
+        env:
+          FLUTTER_VERSION: ${{ env.FLUTTER_VERSION }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          python3 ci/render-release-notes.py \
+            --repository "$GITHUB_REPOSITORY" \
+            --tag "$GITHUB_REF_NAME" \
+            --sha "$GITHUB_SHA" \
+            --version "$version" \
+            --flutter "$FLUTTER_VERSION" \
+            --output release_body.md
       - name: Publish tag as a GitHub Release
         shell: bash
         env:
@@ -726,21 +829,13 @@ jobs:
           set -euo pipefail
           mapfile -t assets < <(find staged-release-assets -type f -print | sort)
           test "${#assets[@]}" -gt 0
-          release_args=(--verify-tag --title "$GITHUB_REF_NAME")
-          notes="docs/releases/$GITHUB_REF_NAME.md"
-          if [[ -f "$notes" ]]; then
-            release_args+=(--notes-file "$notes")
-          else
-            release_args+=(--generate-notes)
-          fi
+          release_args=(--verify-tag --title "$GITHUB_REF_NAME" --notes-file release_body.md)
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             release_args+=(--prerelease)
           fi
           if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber -R "$GITHUB_REPOSITORY"
-            if [[ -f "$notes" ]]; then
-              gh release edit "$GITHUB_REF_NAME" --notes-file "$notes" -R "$GITHUB_REPOSITORY"
-            fi
+            gh release edit "$GITHUB_REF_NAME" --notes-file release_body.md -R "$GITHUB_REPOSITORY"
           else
             gh release create "$GITHUB_REF_NAME" "${assets[@]}" "${release_args[@]}" \
               -R "$GITHUB_REPOSITORY"
