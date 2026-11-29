@@ -1937,11 +1937,29 @@ class _SettingsOverview extends StatelessWidget {
                                   ),
                                   child: const TrText('配置'),
                                 )
-                              : Switch(
-                                  value: state.discordRpcEnabled,
-                                  onChanged: (value) => unawaited(
-                                    state.setDiscordRpcEnabled(value),
-                                  ),
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    SpringOutlinedButton(
+                                      key: const ValueKey(
+                                        'edit-discord-client-id',
+                                      ),
+                                      onPressed: () => unawaited(
+                                        _editDiscordRpc(context, state),
+                                      ),
+                                      child: const TrText('编辑'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Switch(
+                                      key: const ValueKey(
+                                        'discord-rpc-enabled',
+                                      ),
+                                      value: state.discordRpcEnabled,
+                                      onChanged: (value) => unawaited(
+                                        state.setDiscordRpcEnabled(value),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                         ),
                       ],

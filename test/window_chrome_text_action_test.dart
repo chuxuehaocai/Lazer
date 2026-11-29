@@ -11,6 +11,7 @@ import 'package:lazer_nextgen/l10n/app_localizations.dart';
 import 'package:lazer_nextgen/main.dart';
 import 'package:lazer_nextgen/state/app_state.dart';
 import 'package:lazer_nextgen/state/ui_preferences.dart';
+import 'package:lazer_nextgen/ui/plugin_manager_page.dart';
 import 'package:lazer_nextgen/ui/widgets.dart';
 
 import 'support/music_gateway.dart';
@@ -60,7 +61,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  Future<AppState> openManager(WidgetTester tester) async {
+  Future<AppState> openManager(
+    WidgetTester tester, {
+    bool directRoute = false,
+  }) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -82,6 +86,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    if (directRoute) {
+      tester
+          .state<NavigatorState>(find.byType(Navigator).first)
+          .push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => PluginManagerPage(state: state),
+            ),
+          );
+      await tester.pumpAndSettle();
+      return state;
+    }
     await tester.tap(
       find.byWidgetPredicate(
         (widget) => widget is AppRailItem && widget.label == '设置',
@@ -120,6 +135,19 @@ void main() {
     );
 
     await _hover(tester, market);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('standalone plugin routes keep their commands visible', (
+    tester,
+  ) async {
+    await openManager(tester, directRoute: true);
+
+    expect(find.byKey(const ValueKey('plugin-market-action')), findsOneWidget);
+    expect(find.byKey(const ValueKey('plugin-import-action')), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());

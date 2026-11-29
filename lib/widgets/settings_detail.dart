@@ -516,10 +516,12 @@ class SettingsDetailScaffold extends StatelessWidget {
         : Wrap(spacing: 8, children: actions);
     final bool floating =
         WindowChromeScope.maybeLayoutOf(context)?.inline == true;
-    // A page command belongs in the capsule, not under it: the floating chrome
-    // paints over the header's right end, so the actions move into the capsule's
-    // extension — text first, a hairline, then the window buttons.
-    final bool capsuleActions = floating && actions.isNotEmpty;
+    // Embedded subviews put their commands in the floating capsule because the
+    // capsule paints over the page header. A standalone route owns a real header
+    // row, so keeping its commands there makes them visible when it is pushed
+    // directly from the login dialog.
+    final bool capsuleActions =
+        floating && actions.isNotEmpty && close != null;
     final Widget? inlineTrailing = capsuleActions ? null : trailing;
     final Widget? capsuleLeading = capsuleActions
         ? FittedBox(

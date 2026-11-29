@@ -16,8 +16,10 @@ class _State extends AppState {
   _State() : super(catalog: Catalog(gateway: TestMusicGateway()));
   final discordWrites = <String>[];
   @override
-  Future<void> setDiscordClientId(String value) async =>
-      discordWrites.add(value);
+  Future<void> setDiscordClientId(String value) async {
+    discordWrites.add(value);
+    await super.setDiscordClientId(value);
+  }
 }
 
 Future<void> _settings(WidgetTester tester, AppState state) async {
@@ -96,6 +98,56 @@ void main() {
       await state.setTrackTransition(TrackTransition.off);
       await tester.pumpAndSettle();
       expect(row, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'configured Discord client ID can be edited while its enable switch remains',
+    (tester) async {
+      final state = _State();
+      addTearDown(state.dispose);
+      state.discordClientId = '123456';
+      state.discordRpcEnabled = true;
+      await _settings(tester, state);
+
+      final edit = find.byKey(const ValueKey('edit-discord-client-id'));
+      await tester.scrollUntilVisible(
+        edit,
+        500,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(edit, findsOneWidget);
+      final enableSwitch = tester.widget<Switch>(
+        find.byKey(const ValueKey('discord-rpc-enabled')),
+      );
+      expect(enableSwitch.value, isTrue);
+
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+      final field = find.descendant(
+        of: find.byType(AppTextInputDialog),
+        matching: find.byType(TextField),
+      );
+      expect(tester.widget<TextField>(field).controller!.text, '123456');
+      await tester.enterText(field, '654321');
+      await tester.tap(find.text('保存').last);
+      await tester.pumpAndSettle();
+
+      expect(state.discordClientId, '654321');
+      expect(state.discordWrites, ['654321']);
+      expect(
+        find.byKey(const ValueKey('edit-discord-client-id')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Switch>(find.byKey(const ValueKey('discord-rpc-enabled')))
+            .value,
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
