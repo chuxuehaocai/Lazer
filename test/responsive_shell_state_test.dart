@@ -48,6 +48,7 @@ void main() {
       addTearDown(state.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(),
           home: UiScaling(
             state: state,

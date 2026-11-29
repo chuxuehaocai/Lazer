@@ -94,6 +94,7 @@ Widget _host(
   double scale = 1,
   bool reduced = true,
 }) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme().copyWith(platform: TargetPlatform.windows),
   home: MediaQuery(
     data: MediaQueryData(

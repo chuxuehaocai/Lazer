@@ -94,6 +94,7 @@ Future<_DialogState> _mount(
   addTearDown(state.dispose);
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(brightness: Brightness.dark, compact: true),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),

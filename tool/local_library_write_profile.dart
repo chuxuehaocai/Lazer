@@ -13,7 +13,10 @@ import 'package:lazer_nextgen/local/local_library.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
-    const MaterialApp(home: Scaffold(body: Text('Local library profile'))),
+    const MaterialApp(
+      showSemanticsDebugger: false,
+      home: Scaffold(body: Text('Local library profile')),
+    ),
   );
   final directory = await io.Directory.systemTemp.createTemp(
     'lazer-local-profile-',

@@ -6,6 +6,7 @@ import 'package:lazer_nextgen/widgets/settings_detail.dart';
 const _bodyKey = ValueKey<String>('probe-body');
 
 Widget _host() => MaterialApp(
+  showSemanticsDebugger: false,
   home: Builder(
     builder: (context) => Center(
       child: TextButton(

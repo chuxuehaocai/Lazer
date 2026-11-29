@@ -628,6 +628,7 @@ void main() {
       });
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(),
           home: Scaffold(
             body: Builder(
@@ -744,6 +745,7 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(),
           home: Scaffold(
             body: SelectionArea(
@@ -823,6 +825,7 @@ void main() {
       addTearDown(app.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(brightness: Brightness.light),
           home: Builder(
             builder: (context) => Scaffold(
@@ -855,6 +858,7 @@ void main() {
       });
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(brightness: Brightness.dark),
           home: Builder(
             builder: (context) => Scaffold(

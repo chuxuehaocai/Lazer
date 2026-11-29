@@ -80,6 +80,7 @@ Future<void> _mount(WidgetTester tester, _CornerState state) async {
   // without anyone noticing.
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(brightness: Brightness.dark),
       home: AppleShape(
         scale: AppleShape.resolve(

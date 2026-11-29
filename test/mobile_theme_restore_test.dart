@@ -26,6 +26,7 @@ void main() {
       ThemeData? resolved;
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(brightness: brightness),
           builder: (context, child) => UiScaling(
             state: state,
@@ -71,6 +72,7 @@ void main() {
     ThemeData? resolved;
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: buildAppleTheme(),
         home: UiScaling(
           state: state,

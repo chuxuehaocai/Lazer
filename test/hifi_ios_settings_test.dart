@@ -527,6 +527,7 @@ void main() {
       final state = AppState(hifi: hifi, hifiSettings: hifi.settings);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(),
           home: Scaffold(
             body: SingleChildScrollView(
@@ -600,6 +601,7 @@ void main() {
       await state.setVolume(0.25);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(),
           home: Scaffold(
             body: SingleChildScrollView(

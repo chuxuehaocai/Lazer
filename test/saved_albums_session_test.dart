@@ -62,6 +62,7 @@ class _State extends AppState {
 }
 
 Widget _host(_State state) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme(),
   home: Scaffold(body: AppSavedAlbumsPage(state: state)),
 );

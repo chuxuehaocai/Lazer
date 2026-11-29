@@ -58,6 +58,7 @@ class _PhoneState extends AppState {
 }
 
 Widget _host(Widget child, {double textScale = 1}) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme(),
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context).copyWith(

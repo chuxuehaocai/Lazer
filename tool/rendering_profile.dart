@@ -100,6 +100,7 @@ Future<void> main() async {
   final rows = List<LyricLine>.generate(16, (i) => state.lyrics[i]);
   runApp(
     MaterialApp(
+      showSemanticsDebugger: false,
       home: Scaffold(
         backgroundColor: const Color(0xff243142),
         body: ValueListenableBuilder<int>(

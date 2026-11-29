@@ -62,6 +62,7 @@ Future<void> _mount(
   addTearDown(state.dispose);
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(brightness: Brightness.dark),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(

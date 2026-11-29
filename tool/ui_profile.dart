@@ -84,6 +84,7 @@ void main() {
   final queueKey = GlobalKey();
   runApp(
     MaterialApp(
+      showSemanticsDebugger: false,
       home: Scaffold(
         body: ValueListenableBuilder<int>(
           valueListenable: mode,

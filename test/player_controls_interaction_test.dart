@@ -72,6 +72,7 @@ Widget _host(
   double width = 400,
   TextDirection direction = TextDirection.ltr,
 }) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme(),
   home: Directionality(
     textDirection: direction,

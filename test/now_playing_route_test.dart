@@ -39,6 +39,7 @@ Future<(_PlayerRoute, NavigatorState)> _mount(WidgetTester tester) async {
   final key = GlobalKey<NavigatorState>();
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       navigatorKey: key,
       home: const ColoredBox(color: Colors.white),
     ),

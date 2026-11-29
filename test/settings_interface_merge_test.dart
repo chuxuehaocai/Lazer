@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/music_gateway.dart';
 
 Widget _host(AppState state) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme(compact: true),
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(

@@ -145,6 +145,7 @@ void main() {
     addTearDown(tester.view.display.resetRefreshRate);
     await tester.pumpWidget(
       const MaterialApp(
+        showSemanticsDebugger: false,
         home: Scaffold(body: Stack(children: [FrameStatsOverlay()])),
       ),
     );

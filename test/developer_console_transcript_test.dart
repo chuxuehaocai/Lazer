@@ -31,6 +31,7 @@ class _Session extends ConsoleSession {
 }
 
 Widget _host(Widget child) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme().copyWith(platform: TargetPlatform.windows),
   home: Scaffold(body: child),
 );

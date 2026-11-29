@@ -36,6 +36,7 @@ class _PullHost implements PlayerPullDown {
 
 Widget _region(_PullHost host, {bool enabled = true, double travel = 600}) =>
     MaterialApp(
+      showSemanticsDebugger: false,
       home: PlayerPullDownRegion(
         pullDown: host,
         enabled: enabled,

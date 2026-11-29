@@ -21,6 +21,7 @@ List<Track> _tracks(int count) => List.generate(
 );
 
 Widget _host(Widget child, {double width = 960}) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme(brightness: Brightness.dark),
   home: Scaffold(
     body: Align(

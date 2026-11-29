@@ -70,6 +70,7 @@ void main() {
     addTearDown(network.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: buildAppleTheme(),
         home: Scaffold(
           body: NetworkBrowsePage(

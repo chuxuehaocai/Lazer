@@ -12,6 +12,7 @@ import 'support/music_gateway.dart';
 
 Widget _host(AppState state, {required bool compact, double textScale = 1}) =>
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(compact: compact),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(

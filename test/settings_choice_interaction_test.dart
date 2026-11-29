@@ -22,6 +22,7 @@ Widget _host({
   Alignment alignment = Alignment.center,
   double width = 280,
 }) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme(),
   home: TvScope(
     active: tv,
@@ -215,6 +216,7 @@ void main() {
     var showChoice = true;
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: buildAppleTheme(),
         home: Scaffold(
           body: StatefulBuilder(
@@ -321,6 +323,7 @@ void main() {
     var changed = false;
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: buildAppleTheme(),
         home: Scaffold(
           body: StatefulBuilder(

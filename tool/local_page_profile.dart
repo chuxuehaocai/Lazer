@@ -42,6 +42,7 @@ Future<void> main() async {
   final state = AppState(localLibrary: library);
   runApp(
     MaterialApp(
+      showSemanticsDebugger: false,
       home: Scaffold(body: LocalMusicPage(state: state)),
     ),
   );

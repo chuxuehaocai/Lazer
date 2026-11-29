@@ -119,6 +119,7 @@ void main() {
       addTearDown(settings.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           home: Scaffold(body: WebEgressSettingsSection(preferences: settings)),
         ),
       );

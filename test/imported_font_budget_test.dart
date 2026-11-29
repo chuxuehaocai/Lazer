@@ -173,6 +173,7 @@ void main() {
         final state = _RejectedFontState(failure);
         await tester.pumpWidget(
           MaterialApp(
+            showSemanticsDebugger: false,
             theme: buildAppleTheme(),
             home: FontSettingsPage(state: state),
           ),

@@ -125,6 +125,7 @@ class _PlayerFrameHarness {
   Future<void> mount() async {
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(
             context,

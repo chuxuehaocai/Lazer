@@ -38,6 +38,7 @@ class _PhoneState extends AppState {
 }
 
 Widget _host(_PhoneState state) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme(),
   home: AppShell(state: state),
 );

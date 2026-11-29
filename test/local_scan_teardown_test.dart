@@ -48,6 +48,7 @@ void main() {
     Future<LocalScanResult?>? scan;
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: buildAppleTheme(),
         home: Builder(
           builder: (context) => Scaffold(

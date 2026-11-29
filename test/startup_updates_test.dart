@@ -143,6 +143,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: buildAppleTheme(),
         home: AppShell(state: state, autoCheckUpdates: true),
       ),

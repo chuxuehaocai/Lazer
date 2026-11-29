@@ -201,6 +201,7 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         home: Scaffold(
           body: StorageSettings(
             storage: current,
@@ -247,6 +248,7 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         home: Scaffold(
           body: StorageSettings(
             storage: current,

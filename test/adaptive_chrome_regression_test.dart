@@ -97,6 +97,7 @@ void main() {
       var opened = 0;
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(),
           home: TvScope(
             active: true,
@@ -154,6 +155,7 @@ void main() {
     var returned = false;
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: buildAppleTheme(),
         home: Scaffold(
           body: AppPlaylistPage(
@@ -194,6 +196,7 @@ void main() {
       addTearDown(state.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(),
           home: TvScope(
             active: true,
@@ -247,6 +250,7 @@ void main() {
           addTearDown(state.dispose);
           await tester.pumpWidget(
             MaterialApp(
+              showSemanticsDebugger: false,
               theme: buildAppleTheme(),
               home: TvScope(
                 active: tv,

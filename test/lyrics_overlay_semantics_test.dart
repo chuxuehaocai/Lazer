@@ -39,6 +39,7 @@ Future<OverlayBridge> _mount(WidgetTester tester) async {
   final bridge = OverlayBridge();
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: ThemeData(extensions: const [LazerThemeTokens.apple]),
       home: MediaQuery(
         data: const MediaQueryData(size: Size(420, 320)),

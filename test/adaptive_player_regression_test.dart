@@ -70,6 +70,7 @@ class _PlayerState extends AppState {
 }
 
 Widget _host(Widget child, {double textScale = 1}) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme(),
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context).copyWith(
@@ -115,6 +116,7 @@ void main() {
         addTearDown(state.dispose);
         await tester.pumpWidget(
           MaterialApp(
+            showSemanticsDebugger: false,
             theme: buildAppleTheme(),
             builder: (context, child) =>
                 WindowFrame(enabled: framed, state: state, child: child!),

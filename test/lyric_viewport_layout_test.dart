@@ -61,6 +61,7 @@ Future<void> _show(
   bool visible = true,
 }) => tester.pumpWidget(
   MaterialApp(
+    showSemanticsDebugger: false,
     theme: buildAppleTheme(),
     home: TickerMode(
       enabled: visible,

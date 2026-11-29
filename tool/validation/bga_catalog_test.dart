@@ -127,6 +127,7 @@ void main() {
     final playerBoundary = GlobalKey();
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         home: StatefulBuilder(
           builder: (context, setState) {
             update = setState;

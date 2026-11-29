@@ -163,6 +163,7 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(brightness: Brightness.dark),
           home: TvScope(
             active: tv,
@@ -192,6 +193,7 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           home: TvScope(
             active: tv,
             child: Scaffold(

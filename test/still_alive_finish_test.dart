@@ -103,6 +103,7 @@ Future<_RecordingPlayback> _openEgg(
   final playback = _RecordingPlayback(trackDuration: trackDuration);
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       home: Builder(
         builder: (context) => Scaffold(
           body: Center(

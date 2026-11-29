@@ -52,6 +52,7 @@ void main() {
       addTearDown(playFocus.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(brightness: Brightness.dark),
           home: TvScope(
             active: mode.remote,

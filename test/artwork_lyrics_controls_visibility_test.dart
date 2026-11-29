@@ -10,6 +10,7 @@ Widget _host({
   required ValueChanged<bool> onControlsHiddenChanged,
   bool reduceMotion = false,
 }) => MaterialApp(
+  showSemanticsDebugger: false,
   home: Scaffold(
     body: Center(
       child: SizedBox(

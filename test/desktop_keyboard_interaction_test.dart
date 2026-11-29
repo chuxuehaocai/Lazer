@@ -70,6 +70,7 @@ void main() {
       final activated = <String>[];
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(),
           home: TvScope(
             active: tv,
@@ -120,6 +121,7 @@ void main() {
     addTearDown(state.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: buildAppleTheme(),
         home: Scaffold(
           body: AppPlaylistPage(

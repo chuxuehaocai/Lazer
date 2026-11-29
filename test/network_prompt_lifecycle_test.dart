@@ -11,6 +11,7 @@ void main() {
         String? result;
         await tester.pumpWidget(
           MaterialApp(
+            showSemanticsDebugger: false,
             theme: buildAppleTheme(),
             home: Builder(
               builder: (context) => Scaffold(

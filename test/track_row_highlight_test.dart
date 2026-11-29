@@ -20,6 +20,7 @@ void main() {
 
     await tester.pumpWidget(
       const MaterialApp(
+        showSemanticsDebugger: false,
         home: Scaffold(
           body: SizedBox(
             width: 900,
@@ -69,6 +70,7 @@ void main() {
     const tokens = LazerThemeTokens(trackHoverDurationMs: 240);
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: ThemeData(
           extensions: const <ThemeExtension<LazerThemeTokens>>[tokens],
         ),

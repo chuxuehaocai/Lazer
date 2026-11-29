@@ -25,6 +25,7 @@ class _State extends AppState {
 Future<void> _settings(WidgetTester tester, AppState state) async {
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(),
       home: Scaffold(
         body: AnimatedBuilder(

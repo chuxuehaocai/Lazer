@@ -5,6 +5,7 @@ import 'package:lazer_nextgen/ui/home_pages.dart';
 
 Widget _card({required bool tickersEnabled, bool compact = false}) =>
     MaterialApp(
+      showSemanticsDebugger: false,
       home: TickerMode(
         enabled: tickersEnabled,
         child: Center(

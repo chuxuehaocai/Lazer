@@ -150,7 +150,13 @@ Future<void> main() async {
   await windowManager.setSize(const Size(1280, 800));
   final _ProfileState state = _ProfileState();
   final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
-  runApp(MaterialApp(navigatorKey: navigator, home: const SizedBox.shrink()));
+  runApp(
+    MaterialApp(
+      showSemanticsDebugger: false,
+      navigatorKey: navigator,
+      home: const SizedBox.shrink(),
+    ),
+  );
   await Future<void>.delayed(const Duration(seconds: 2));
 
   final Map<String, Object> open = await _measure(() async {

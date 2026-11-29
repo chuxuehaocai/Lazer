@@ -113,6 +113,7 @@ void main() {
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         navigatorKey: navigator,
         builder: (context, child) => WindowFrame(
           enabled: true,
@@ -181,6 +182,7 @@ void main() {
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         navigatorKey: navigator,
         home: Builder(
           builder: (context) => Scaffold(

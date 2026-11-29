@@ -73,6 +73,7 @@ void main() {
           final navigator = GlobalKey<NavigatorState>();
           await tester.pumpWidget(
             MaterialApp(
+              showSemanticsDebugger: false,
               navigatorKey: navigator,
               theme: buildAppleTheme(),
               home: Scaffold(

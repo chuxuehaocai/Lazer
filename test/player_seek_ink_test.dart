@@ -73,6 +73,7 @@ Future<void> _mount(
   addTearDown(state.dispose);
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(brightness: brightness, ui: skin ?? LazerThemeTokens.apple),
       home: Scaffold(
         body: Center(
@@ -174,6 +175,7 @@ void main() {
       const explicit = Color(0xFF112233);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(ui: _parchment()),
           home: Scaffold(
             body: Center(

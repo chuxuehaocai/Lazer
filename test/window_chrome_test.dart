@@ -163,6 +163,7 @@ void main() {
       addTearDown(playerOpen.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           home: _CapsuleHandoverHost(
             pageOpen: pageOpen,
             playerOpen: playerOpen,

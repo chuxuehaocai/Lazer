@@ -45,6 +45,7 @@ void main() {
           const marker = ValueKey('incoming-plugin-page');
           await tester.pumpWidget(
             MaterialApp(
+              showSemanticsDebugger: false,
               navigatorKey: nav,
               theme: buildAppleTheme().copyWith(platform: platform),
               builder: (_, child) => BrowseBackgroundScope(child: child!),

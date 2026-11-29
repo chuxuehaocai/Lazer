@@ -76,6 +76,7 @@ void main() {
       addTearDown(state.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(),
           home: Scaffold(
             body: SizedBox(height: 400, child: LyricViewport(state: state)),

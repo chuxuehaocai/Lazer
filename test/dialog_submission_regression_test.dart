@@ -145,6 +145,7 @@ Future<void> _open(
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(
@@ -657,6 +658,7 @@ void main() {
       addTearDown(track.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(),
           home: Scaffold(
             body: ValueListenableBuilder<Track>(

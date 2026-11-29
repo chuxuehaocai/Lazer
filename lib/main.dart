@@ -725,6 +725,7 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
         feedback: _state.feedback,
         child: _SemanticsWarmup(
           child: MaterialApp(
+          showSemanticsDebugger: false,
           title: 'Lazer',
           debugShowCheckedModeBanner: false,
           navigatorKey: _navigatorKey,
@@ -908,6 +909,7 @@ class _StartupFailureApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      showSemanticsDebugger: false,
       debugShowCheckedModeBanner: false,
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: const <LocalizationsDelegate<Object>>[

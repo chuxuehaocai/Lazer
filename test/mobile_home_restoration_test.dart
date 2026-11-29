@@ -20,6 +20,7 @@ List<Track> _tracks(int count) => List.generate(
 
 Widget _host(Widget child, {double textScale = 1, bool compactTheme = false}) =>
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(compact: compactTheme),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(

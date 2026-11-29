@@ -60,6 +60,7 @@ class _FrameHarness {
     state.titleBarStyle = style;
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: ThemeData(
           colorScheme: const ColorScheme.light(surface: _titleColor),
         ),

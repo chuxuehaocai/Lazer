@@ -45,6 +45,7 @@ void main() {
     var presses = 0;
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         home: MediaShortcutListener(
           state: state,
           child: Scaffold(
@@ -73,6 +74,7 @@ void main() {
     var localCount = 0;
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         home: MediaShortcutListener(
           state: state,
           child: CallbackShortcuts(
@@ -102,6 +104,7 @@ void main() {
     addTearDown(state.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         home: MediaShortcutListener(
           state: state,
           child: const Focus(autofocus: true, child: SizedBox()),
@@ -111,7 +114,9 @@ void main() {
     await tester.pump();
     await _chord(tester, LogicalKeyboardKey.keyP);
     expect(state.playCount, 1);
-    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pumpWidget(
+      const MaterialApp(showSemanticsDebugger: false, home: SizedBox()),
+    );
     await _chord(tester, LogicalKeyboardKey.keyP);
     expect(state.playCount, 1);
   });
@@ -126,6 +131,7 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         home: MediaShortcutListener(
           state: state,
           child: const Focus(autofocus: true, child: SizedBox()),
@@ -165,6 +171,7 @@ void main() {
     late BuildContext pageContext;
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         home: MediaShortcutListener(
           state: state,
           child: Scaffold(
@@ -209,6 +216,7 @@ void main() {
     late BuildContext pageContext;
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(
             context,

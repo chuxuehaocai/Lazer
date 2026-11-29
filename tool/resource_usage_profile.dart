@@ -85,6 +85,7 @@ Future<void> main() async {
   final stage = ValueNotifier<(double?, bool)>((30, true));
   runApp(
     MaterialApp(
+      showSemanticsDebugger: false,
       home: Scaffold(
         body: ValueListenableBuilder<(double?, bool)>(
           valueListenable: stage,

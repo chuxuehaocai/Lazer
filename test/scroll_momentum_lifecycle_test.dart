@@ -12,6 +12,7 @@ void main() {
         addTearDown(controller.dispose);
         Future<void> show(bool visible) => tester.pumpWidget(
           MaterialApp(
+            showSemanticsDebugger: false,
             theme: ThemeData(platform: TargetPlatform.windows),
             scrollBehavior: const AppScrollBehavior(),
             home: TickerMode(

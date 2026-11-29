@@ -25,6 +25,7 @@ Widget _host(
   ValueNotifier<DesktopNowPlayingPane> pane, {
   bool disableAnimations = false,
 }) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme(brightness: Brightness.dark),
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context).copyWith(disableAnimations: disableAnimations),
@@ -266,6 +267,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: buildAppleTheme(brightness: Brightness.dark),
         home: Scaffold(
           body: ValueListenableBuilder<DesktopNowPlayingPane>(

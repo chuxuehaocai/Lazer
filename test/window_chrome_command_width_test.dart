@@ -68,6 +68,7 @@ void main() {
     // towered over the two buttons it painted.
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         home: _Host(
           commandWidth: 60,
           declared: kWindowChromeTextActionWidth * 2,
@@ -89,6 +90,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         home: _Host(commandWidth: 400, declared: kWindowChromeTextActionWidth),
       ),
     );
@@ -113,6 +115,7 @@ void main() {
     addTearDown(ticks.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         home: _Host(
           commandWidth: 90,
           declared: kWindowChromeTextActionWidth,

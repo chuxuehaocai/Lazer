@@ -59,6 +59,7 @@ void main() {
         );
         await tester.pumpWidget(
           MaterialApp(
+            showSemanticsDebugger: false,
             theme: buildAppleTheme().copyWith(platform: platform),
             home: PluginManagerPage(state: state),
           ),

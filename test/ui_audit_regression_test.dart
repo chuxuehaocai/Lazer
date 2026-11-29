@@ -19,6 +19,7 @@ import 'package:lazer_nextgen/ui/scheduled_pause_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Widget _host(Widget child, {double scale = 1}) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme().copyWith(platform: TargetPlatform.windows),
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(

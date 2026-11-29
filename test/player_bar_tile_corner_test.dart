@@ -75,6 +75,7 @@ Future<void> _mount(WidgetTester tester, _BarState state) async {
   );
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(disableAnimations: true),

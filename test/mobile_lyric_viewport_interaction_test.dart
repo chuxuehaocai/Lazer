@@ -81,6 +81,7 @@ Future<void> _show(
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(),
       home: TickerMode(
         enabled: visible,

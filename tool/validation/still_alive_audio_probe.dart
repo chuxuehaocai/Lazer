@@ -12,6 +12,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
     const MaterialApp(
+      showSemanticsDebugger: false,
       home: Scaffold(body: Center(child: Text('Still Alive audio validation'))),
     ),
   );

@@ -90,7 +90,9 @@ Future<void> main() async {
     ),
   );
   state.playQueue(tracks);
-  runApp(MaterialApp(home: AppShell(state: state)));
+  runApp(
+    MaterialApp(showSemanticsDebugger: false, home: AppShell(state: state)),
+  );
   final frames = <FrameTiming>[];
   bool recording = false;
   void onFrames(List<FrameTiming> timings) {

@@ -310,6 +310,7 @@ class _ConsoleWindowAppState extends State<_ConsoleWindowApp> {
     animation: _session,
     child: DeveloperConsoleView.remote(session: _session),
     builder: (context, child) => MaterialApp(
+      showSemanticsDebugger: false,
       debugShowCheckedModeBanner: false,
       theme: buildAppleTheme(
         seedAccent: _session.accent,

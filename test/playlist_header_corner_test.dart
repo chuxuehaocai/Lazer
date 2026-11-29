@@ -16,6 +16,7 @@ const _playlist = Playlist(
 Future<void> _mount(WidgetTester tester, double cornerPx) async {
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(),
       home: AppleShape(
         scale: AppleShape.scaleOfPx(cornerPx),

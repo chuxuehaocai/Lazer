@@ -79,6 +79,7 @@ Widget _host(
   Track track = _track,
   WindowChromeController? windowChromeController,
 }) => MaterialApp(
+  showSemanticsDebugger: false,
   theme: buildAppleTheme(brightness: Brightness.dark),
   home: _withWindowChrome(
     windowChromeController,
@@ -161,6 +162,7 @@ void main() {
       addTearDown(pane.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           theme: buildAppleTheme(brightness: Brightness.dark),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(disableAnimations: true),

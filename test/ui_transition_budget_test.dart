@@ -78,6 +78,7 @@ Track _track(int id) => Track(
 
 Widget _cover(int id, {bool visible = true, bool reduced = false}) =>
     MaterialApp(
+      showSemanticsDebugger: false,
       home: MediaQuery(
         data: MediaQueryData(disableAnimations: reduced),
         child: TickerMode(
@@ -104,6 +105,7 @@ void main() {
     for (final id in ['a', 'b', 'b', 'a']) {
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           home: ViewTransitionSwitcher(child: _IdentityProbe(id, created)),
         ),
       );
@@ -120,6 +122,7 @@ void main() {
     for (var i = 0; i < 50; i++) {
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           home: RetainedContentSwitcher(
             currentKey: '$i',
             page: _PageProbe('$i', live, ticks),
@@ -146,6 +149,7 @@ void main() {
       for (var i = 0; i < 20; i++) {
         await tester.pumpWidget(
           MaterialApp(
+            showSemanticsDebugger: false,
             home: RetainedContentSwitcher(
               maxRetainedPages: 3,
               currentKey: '$i',
@@ -182,6 +186,7 @@ void main() {
     Future<void> show(String id, {String? target, bool committed = false}) =>
         tester.pumpWidget(
           MaterialApp(
+            showSemanticsDebugger: false,
             home: RetainedContentSwitcher(
               maxRetainedPages: 2,
               duration: Duration.zero,
@@ -211,6 +216,7 @@ void main() {
     for (final id in ['a', 'b']) {
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           home: RetainedContentSwitcher(
             currentKey: id,
             page: Text(id),

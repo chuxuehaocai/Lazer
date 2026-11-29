@@ -49,12 +49,14 @@ void main() {
       });
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           home: PluginMarketView(state: state, market: first),
         ),
       );
       await tester.pumpAndSettle();
       await tester.pumpWidget(
         MaterialApp(
+          showSemanticsDebugger: false,
           home: PluginMarketView(state: state, market: second),
         ),
       );
@@ -100,7 +102,10 @@ void main() {
     await tester.runAsync(market.restore);
     for (var visit = 0; visit < 3; visit++) {
       await tester.pumpWidget(
-        MaterialApp(home: PluginMarketView(state: state)),
+        MaterialApp(
+          showSemanticsDebugger: false,
+          home: PluginMarketView(state: state),
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.text('插件源暂时没有可用插件'), findsOneWidget);

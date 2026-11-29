@@ -58,6 +58,7 @@ Future<void> _show(
   double scale = 1,
 }) => tester.pumpWidget(
   MaterialApp(
+    showSemanticsDebugger: false,
     theme: buildAppleTheme(),
     home: MediaQuery(
       data: MediaQueryData(textScaler: TextScaler.linear(scale)),

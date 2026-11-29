@@ -78,6 +78,7 @@ Future<void> _mount(WidgetTester tester, _MobileState state) async {
   addTearDown(state.dispose);
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(brightness: Brightness.dark),
       home: NowPlayingPage(state: state, pullDown: _PullDown()),
     ),

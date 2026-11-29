@@ -111,6 +111,7 @@ Future<void> runLyricsOverlay(
       : LazerThemeTokens.fromJson(launch.settings.theme!);
   runApp(
     MaterialApp(
+      showSemanticsDebugger: false,
       debugShowCheckedModeBanner: false,
       color: Colors.transparent,
       theme: ThemeData(

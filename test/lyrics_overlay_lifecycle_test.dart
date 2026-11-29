@@ -74,6 +74,7 @@ void main() {
     final bridge = OverlayBridge();
     await tester.pumpWidget(
       MaterialApp(
+        showSemanticsDebugger: false,
         theme: ThemeData(extensions: const [LazerThemeTokens.apple]),
         home: MediaQuery(
           data: MediaQueryData(

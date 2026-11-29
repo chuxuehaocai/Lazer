@@ -102,6 +102,7 @@ ScrollableState _shelfState(WidgetTester tester, Finder shelf) =>
 Future<void> _pumpPage(WidgetTester tester, _HomeState state) async {
   await tester.pumpWidget(
     MaterialApp(
+      showSemanticsDebugger: false,
       theme: buildAppleTheme(),
       home: Scaffold(
         body: AppHomePage(
@@ -118,7 +119,11 @@ Future<void> _pumpPage(WidgetTester tester, _HomeState state) async {
 
 Future<void> _pumpShell(WidgetTester tester, _HomeState state) async {
   await tester.pumpWidget(
-    MaterialApp(theme: buildAppleTheme(), home: AppShell(state: state)),
+    MaterialApp(
+      showSemanticsDebugger: false,
+      theme: buildAppleTheme(),
+      home: AppShell(state: state),
+    ),
   );
   await tester.pumpAndSettle();
 }
