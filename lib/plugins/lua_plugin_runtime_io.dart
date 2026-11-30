@@ -23,6 +23,7 @@ import 'lua_console_evaluator.dart';
 import 'lua_vm_probe.dart';
 import '../diagnostics/app_log.dart';
 import '../utils/system_http.dart';
+import '../state/ui_preferences.dart';
 
 const _pluginFileMaxBytes = 4 * 1024 * 1024;
 const _pluginFilesMaxBytes = 16 * 1024 * 1024;
@@ -37,6 +38,7 @@ class LuaPluginRuntime {
     this.resources = const <String, String>{},
     required this.dataDirectory,
     this.timeout = const Duration(seconds: 40),
+    this.instructionLimit = kLuaVmInstructionLimitDefault,
     this.httpHandler,
     bool? networkGranted,
     this.socketGranted = false,
@@ -60,6 +62,7 @@ class LuaPluginRuntime {
   final Map<String, String> resources;
   final String dataDirectory;
   final Duration timeout;
+  int instructionLimit;
 
   /// Optional transport for deterministic HTTP integration tests. The worker
   /// still validates every URL against the manifest before reaching it. The
@@ -283,6 +286,7 @@ class LuaPluginRuntime {
           'sources': sources,
           'resources': resources,
           'data': dataDirectory,
+          'instructionLimit': instructionLimit,
           'externalHttp': httpHandler != null,
           'networkGranted': networkGranted,
           'socketGranted': socketGranted,
@@ -351,6 +355,14 @@ class LuaPluginRuntime {
       'action': 'setProxy',
       'mode': mode.name,
       'endpoint': endpoint,
+    });
+  }
+
+  void setInstructionLimit(int value) {
+    instructionLimit = normalizeLuaVmInstructionLimit(value);
+    _commands?.send({
+      'action': 'setInstructionLimit',
+      'value': instructionLimit,
     });
   }
 
@@ -570,6 +582,8 @@ Future<void> _runPlugin(Map<String, dynamic> config) async {
     Map<String, String>.from(config['sources'] as Map),
     Map<String, String>.from(config['resources'] as Map? ?? const {}),
     config['data'] as String,
+    instructionLimit:
+        (config['instructionLimit'] as int?) ?? kLuaVmInstructionLimitDefault,
     externalHttp: config['externalHttp'] == true
         ? (spec) async {
             final reply = ReceivePort();
@@ -653,6 +667,14 @@ Future<void> _runPlugin(Map<String, dynamic> config) async {
       }());
       return;
     }
+    if (request['action'] == 'setInstructionLimit') {
+      final value = request['value'];
+      if (value is int) {
+        host.instructionLimit = normalizeLuaVmInstructionLimit(value);
+        host.lua.consoleInstructionBudget = host.instructionLimit;
+      }
+      return;
+    }
     if (request['action'] == 'setProxy') {
       final mode = ProxyMode.values.firstWhere(
         (m) => m.name == request['mode'],
@@ -705,6 +727,7 @@ class _PluginHost {
     this.sources,
     this.resources,
     this.dataPath, {
+    this.instructionLimit = kLuaVmInstructionLimitDefault,
     this.externalHttp,
     this.networkGranted = false,
     this.socketGranted = false,
@@ -720,6 +743,7 @@ class _PluginHost {
   final Map<String, String> sources;
   final Map<String, String> resources;
   final String dataPath;
+  int instructionLimit;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>)?
   externalHttp;
   bool networkGranted;
@@ -730,7 +754,9 @@ class _PluginHost {
   final Future<Object?> Function(String kind, Map<String, dynamic> spec)?
   uiExtensions;
   final void Function(Map<String, dynamic> record)? onLog;
-  final ConsoleCapableLuaState lua = ConsoleCapableLuaState();
+  late final ConsoleCapableLuaState lua = ConsoleCapableLuaState(
+    consoleInstructionBudget: instructionLimit,
+  );
   final HttpClient client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 20)
     ..findProxy = SystemHttpProxy.currentFindProxyRule;
@@ -782,9 +808,15 @@ class _PluginHost {
     }
     void sync(String name, Object? Function(LuaState) fn) =>
         lua.register(name, (l) {
-          final value = fn(l);
-          _push(l, value);
-          return 1;
+          try {
+            final value = fn(l);
+            _push(l, value);
+            return 1;
+          } on Object catch (error) {
+            // Turn Dart-side validation failures into Lua errors so pcall can
+            // catch them and the VM can continue with its stack intact.
+            return l.error2('%s', [error.toString()]);
+          }
         });
     sync('_json_encode', (l) => jsonEncode(_read(l, 1)));
     sync('_json_decode', (l) => jsonDecode(l.checkString(1)!));
@@ -1130,7 +1162,10 @@ function require(name)
   return result
 end
 ''';
-    if (!await lua.doStringAsync(bootstrap)) {
+    if (!await lua.withInstructionBudget(
+      instructionLimit,
+      () => lua.doStringAsync(bootstrap),
+    )) {
       throw const FormatException('Bootstrap failed');
     }
     await requireAsyncHostCalls(lua);
@@ -1138,7 +1173,10 @@ end
     if (source == null || lua.loadString(source) != ThreadStatus.luaOk) {
       throw const FormatException('Invalid entry');
     }
-    await lua.callAsync(0, 1);
+    await lua.withInstructionBudget(
+      instructionLimit,
+      () => lua.callAsync(0, 1),
+    );
     if (!lua.isTable(-1)) {
       throw const FormatException('Entry must return a table');
     }
@@ -1146,7 +1184,7 @@ end
   }
 
   Future<Object?> invoke(String operation, Object? args) async {
-    return lua.withInstructionBudget(250000, () async {
+    return lua.withInstructionBudget(instructionLimit, () async {
       lua.setTop(0);
       try {
         lua.getGlobal('_plugin');

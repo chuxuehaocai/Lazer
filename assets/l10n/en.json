@@ -1453,5 +1453,10 @@
   "其他": "Other",
   "跟随主题": "Follow theme",
   "跟随全局": "Follow global",
-  "手动设置": "Set manually"
+  "手动设置": "Set manually",
+  "Lua VM 最大指令数": "Lua VM instruction limit",
+  "无限制": "Unlimited",
+  "范围为 -1 或 10000 至 Int.MAX_VALUE": "Enter -1 or a value from 10000 to Int.MAX_VALUE",
+  "输入 -1 表示无限制": "Enter -1 for unlimited",
+  "默认 250000，最小 10000，输入 -1 表示无限制": "Default 250000, minimum 10000, enter -1 for unlimited"
 }

@@ -126,6 +126,47 @@ void _patchLuaState(String path) {
     source = _replaceOnce(source, marker, asyncLuaClosure, path);
     file.writeAsStringSync(source);
   }
+
+  if (!source.contains('instructionResult = c.dartFunc!.call(this);')) {
+    const originalSync = '''    int r = c.dartFunc!.call(this);
+    _popLuaStack();''';
+    const patchedSync = '''    int instructionResult;
+    try {
+      instructionResult = c.dartFunc!.call(this);
+    } finally {
+      // A synchronous host binding may throw. Always restore the caller stack
+      // so a protected Lua call can turn that exception into a Lua error.
+      _popLuaStack();
+    }''';
+    source = _replaceOnce(source, originalSync, patchedSync, path);
+    source = _replaceFirst(
+      source,
+      'newStack.popN(r)',
+      'newStack.popN(instructionResult)',
+      path,
+    );
+  }
+
+  if (!source.contains(
+    'instructionResult = await c.dartFuncAsync!.call(this);',
+  )) {
+    const originalAsync = '''    int r = await c.dartFuncAsync!.call(this);
+    _popLuaStack();''';
+    const patchedAsync = '''    int instructionResult;
+    try {
+      instructionResult = await c.dartFuncAsync!.call(this);
+    } finally {
+      _popLuaStack();
+    }''';
+    source = _replaceOnce(source, originalAsync, patchedAsync, path);
+    source = _replaceFirst(
+      source,
+      'newStack.popN(r)',
+      'newStack.popN(instructionResult)',
+      path,
+    );
+  }
+  file.writeAsStringSync(source);
 }
 
 void _patchStringLibrary(String path) {
@@ -145,6 +186,21 @@ void _patchStringLibrary(String path) {
   const replacement = '''    ls.pushString(s.split('').reversed.join());
     ''';
   file.writeAsStringSync(_replaceOnce(source, original, replacement, path));
+}
+
+String _replaceFirst(
+  String source,
+  String original,
+  String replacement,
+  String path,
+) {
+  final first = source.indexOf(original);
+  if (first < 0) {
+    throw StateError(
+      'Expected lua_dardo_plus source block was not found: $path',
+    );
+  }
+  return source.replaceRange(first, first + original.length, replacement);
 }
 
 String _replaceOnce(

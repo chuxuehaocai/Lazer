@@ -8,6 +8,7 @@ import 'plugin_data_access.dart';
 import '../gateway/music_gateway.dart';
 import '../utils/system_http.dart';
 import '../theme/lazer_theme.dart';
+import '../state/ui_preferences.dart';
 import '../ui/layout_system.dart';
 import 'lua_plugin_runtime.dart';
 import 'plugin_extensions.dart';
@@ -45,6 +46,15 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   PluginManager({this.rootDirectory});
   final Object? rootDirectory;
   final List<InstalledPlugin> _plugins = [];
+  int luaVmInstructionLimit = kLuaVmInstructionLimitDefault;
+
+  void setLuaVmInstructionLimit(int value) {
+    luaVmInstructionLimit = normalizeLuaVmInstructionLimit(value);
+    for (final plugin in _plugins) {
+      plugin.runtime?.setInstructionLimit(luaVmInstructionLimit);
+    }
+  }
+
   List<InstalledPlugin> get plugins => List.unmodifiable(_plugins);
   List<MusicGateway> get gateways => const [];
   List<LuaPluginSetting> get pluginSettings => const [];

@@ -26,6 +26,7 @@ end
 
 local hosted, hostedValue = pcall(probe)
 local guarded, guardedMessage = pcall(function() error("boom", 0) end)
+local syncOk, syncMessage = pcall(function() return host.random_hex(0) end)
 
 return {
   call = function(operation)
@@ -36,6 +37,8 @@ return {
       hostedValue = hostedValue,
       guarded = guarded,
       guardedMessage = tostring(guardedMessage),
+       syncOk = syncOk,
+       syncMessage = tostring(syncMessage),
     }
   end,
 }
@@ -51,27 +54,43 @@ PluginManifest _manifest() => PluginManifest.fromJson(const {
 });
 
 void main() {
-  test('Lua reaches async host calls and recovers from a protected error',
-      () async {
-    final directory = await Directory.systemTemp.createTemp('lua-async-host');
-    addTearDown(() => directory.delete(recursive: true));
-    final runtime = LuaPluginRuntime(
-      manifest: _manifest(),
-      sources: const {'main.lua': _source},
-      dataDirectory: directory.path,
-      timeout: const Duration(seconds: 20),
-    );
-    addTearDown(runtime.close);
+  test(
+    'Lua reaches async host calls and recovers from a protected error',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('lua-async-host');
+      addTearDown(() => directory.delete(recursive: true));
+      final runtime = LuaPluginRuntime(
+        manifest: _manifest(),
+        sources: const {'main.lua': _source},
+        dataDirectory: directory.path,
+        timeout: const Duration(seconds: 20),
+      );
+      addTearDown(runtime.close);
 
-    await runtime.start();
-    final result = Map<String, dynamic>.from(
-      await runtime.invoke('run') as Map,
-    );
+      await runtime.start();
+      final result = Map<String, dynamic>.from(
+        await runtime.invoke('run') as Map,
+      );
 
-    expect(result['hosted'], isTrue, reason: 'pcall reached the async host');
-    expect(result['hostedValue'], isTrue, reason: 'host.now answered in Lua');
-    expect(result['calls'], 1, reason: 'the closure ran exactly once');
-    expect(result['guarded'], isFalse, reason: 'the error was protected');
-    expect('${result['guardedMessage']}', contains('boom'));
-  }, timeout: const Timeout(Duration(minutes: 2)));
+      expect(result['hosted'], isTrue, reason: 'pcall reached the async host');
+      expect(result['hostedValue'], isTrue, reason: 'host.now answered in Lua');
+      expect(result['calls'], 1, reason: 'the closure ran exactly once');
+      expect(result['guarded'], isFalse, reason: 'the error was protected');
+      expect('${result['guardedMessage']}', contains('boom'));
+      expect(
+        result['syncOk'],
+        isFalse,
+        reason: 'sync host errors are protected',
+      );
+      expect('${result['syncMessage']}', contains('FormatException'));
+      expect(result['calls'], 1, reason: 'the VM survived a sync host error');
+
+      final second = Map<String, dynamic>.from(
+        await runtime.invoke('run') as Map,
+      );
+      expect(second['syncOk'], isFalse);
+      expect(second['calls'], 1);
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 }

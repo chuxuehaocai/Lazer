@@ -1843,11 +1843,24 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
 
   double lyricBlurIntensity = defaultLyricBlurIntensity;
   bool showFrameStats = const bool.fromEnvironment('LAZER_FRAME_STATS');
+  int luaVmInstructionLimit = kLuaVmInstructionLimitDefault;
   bool _developerConsoleEnabled = false;
   bool get developerConsoleEnabled => _developerConsoleEnabled;
   DeveloperConsole? _developerConsole;
   DeveloperConsole get developerConsole =>
       _developerConsole ??= DeveloperConsole(this);
+
+  Future<void> setLuaVmInstructionLimit(int value) async {
+    final int next = normalizeLuaVmInstructionLimit(value);
+    if (luaVmInstructionLimit == next) return;
+    luaVmInstructionLimit = next;
+    pluginManager.setLuaVmInstructionLimit(next);
+    notifyListeners();
+    await (await SharedPreferences.getInstance()).setInt(
+      'lazer_lua_vm_instruction_limit',
+      next,
+    );
+  }
 
   Future<void> setDeveloperConsoleEnabled(bool value) async {
     if (_developerConsoleEnabled == value) return;
@@ -3023,6 +3036,11 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
           prefs.getBool('lazer_show_frame_stats') ?? showFrameStats;
       _developerConsoleEnabled =
           prefs.getBool('lazer_developer_console') ?? false;
+      luaVmInstructionLimit = normalizeLuaVmInstructionLimit(
+        prefs.getInt('lazer_lua_vm_instruction_limit') ??
+            kLuaVmInstructionLimitDefault,
+      );
+      pluginManager.setLuaVmInstructionLimit(luaVmInstructionLimit);
       lyricFontSize = (prefs.getDouble('lazer_lyric_font_size') ?? 22).clamp(
         14,
         40,

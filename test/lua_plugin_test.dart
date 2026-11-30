@@ -10,6 +10,49 @@ import 'package:lazer_nextgen/plugins/plugin_package.dart';
 import 'package:lazer_nextgen/plugins/plugin_extensions.dart';
 
 void main() {
+  test('Lua instruction budget resets a VM after an exhausted call', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'lazer-lua-budget-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final runtime = LuaPluginRuntime(
+      manifest: PluginManifest.fromJson(const {
+        'id': 'demo.budget',
+        'name': 'Budget',
+        'version': '1.0.0',
+        'provider': 'budget',
+        'apiVersion': 1,
+      }),
+      sources: const {
+        'main.lua': '''
+          return {call=function(operation)
+            if operation == "loop" then
+              local total = 0
+              for i = 1, 100000 do total = total + i end
+              return total
+            end
+            return 42
+          end}
+        ''',
+      },
+      dataDirectory: directory.path,
+      instructionLimit: 10000,
+    );
+    addTearDown(runtime.close);
+
+    await expectLater(
+      runtime.invoke('loop'),
+      throwsA(
+        isA<PluginException>().having(
+          (error) => error.code,
+          'code',
+          PluginException.timeoutCode,
+        ),
+      ),
+    );
+    expect(await runtime.invoke('ok'), 42);
+  });
+
   test(
     'nested Lua HTTP resumes locals, loops, tail calls and protected errors',
     () async {

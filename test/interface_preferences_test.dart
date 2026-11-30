@@ -7,12 +7,14 @@ import 'package:lazer_nextgen/audio/system_media_handler.dart';
 import 'package:lazer_nextgen/main.dart';
 import 'package:lazer_nextgen/l10n/app_localizations.dart';
 import 'package:lazer_nextgen/player/desktop_now_playing.dart';
+import 'package:lazer_nextgen/ui/player_bar.dart';
 import 'package:lazer_nextgen/state/app_state.dart';
 import 'package:lazer_nextgen/state/playback_queue_store.dart';
 import 'package:lazer_nextgen/state/ui_preferences.dart';
 import 'package:lazer_nextgen/data/models.dart';
 import 'package:lazer_nextgen/theme/apple_design.dart';
 import 'package:lazer_nextgen/tv/tv_mode.dart';
+import 'package:lazer_nextgen/widgets/apple_ui.dart';
 import 'package:lazer_nextgen/widgets/catalog_links.dart';
 import 'package:lazer_nextgen/widgets/ui_scaling.dart';
 import 'package:lazer_nextgen/widgets/volume_control.dart';
@@ -109,6 +111,60 @@ void main() {
     expect(restored.windowChromeOpacity, kWindowChromeOpacityMax);
     await restored.setWindowChromeColor(null);
     expect(restored.windowChromeColor, isNull);
+  });
+
+  testWidgets('mobile player capsule follows the bottom blur setting', (
+    tester,
+  ) async {
+    final state = _RootState();
+    addTearDown(state.dispose);
+    await state.setBottomBarBlur(22);
+    await tester.pumpWidget(
+      MaterialApp(
+        showSemanticsDebugger: false,
+        theme: buildAppleTheme(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 390,
+            child: AppPlayerBar(state: state, onOpen: () {}),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.widget<AppleGlass>(find.byType(AppleGlass)).blurSigma, 22);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+
+    await state.setBottomBarBlurEnabled(false);
+    await tester.pump();
+    expect(tester.widget<AppleGlass>(find.byType(AppleGlass)).blurSigma, 0);
+    expect(find.byType(BackdropFilter), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('Lua VM instruction limit clamps and persists', () async {
+    AppState create() => AppState(
+      queueStore: PlaybackQueueStore(
+        read: () async => null,
+        write: (_) async {},
+      ),
+      artworkSeedLoader: (_) async => null,
+    );
+    final state = create();
+    addTearDown(state.dispose);
+    await state.bootstrap();
+    expect(state.luaVmInstructionLimit, kLuaVmInstructionLimitDefault);
+
+    await state.setLuaVmInstructionLimit(999);
+    expect(state.luaVmInstructionLimit, kLuaVmInstructionLimitMin);
+    await state.setLuaVmInstructionLimit(-1);
+    expect(state.luaVmInstructionLimit, kLuaVmInstructionLimitUnlimited);
+    await state.setLuaVmInstructionLimit(kLuaVmInstructionLimitMax);
+    expect(state.luaVmInstructionLimit, kLuaVmInstructionLimitMax);
+    final restored = create();
+    addTearDown(restored.dispose);
+    await restored.bootstrap();
+    expect(restored.luaVmInstructionLimit, kLuaVmInstructionLimitMax);
   });
 
   testWidgets(

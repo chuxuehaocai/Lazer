@@ -54,7 +54,10 @@ class AppleGlass extends StatelessWidget {
     // when the skin turns glass off (`glassBlurSigma == 0`), which is what a
     // paper design wants: no blur cost at all.
     final double sigma = blurSigma ?? themeTokens.glassBlurSigma;
-    if (tint.a >= .9 || sigma <= 0) {
+    // An explicit sigma is a listener choice. Keep the filter active even for
+    // strong tints, because compact mobile capsules use the stronger surface
+    // while still exposing the bottom-bar blur setting.
+    if (sigma <= 0 || (blurSigma == null && tint.a >= .9)) {
       return ClipRRect(borderRadius: borderRadius, child: decorated);
     }
     final Widget material = BackdropFilter(
@@ -101,7 +104,8 @@ class ApplePageTitle extends StatelessWidget {
             (compact ? ui.pageTitleCompactSize : ui.pageTitleRegularSize),
         // 字重可以单独给：parchment 那一版的大标题是半粗，不是 display 的 400。
         fontWeight: ui.pageTitleWeight > 0
-            ? FontWeight.values[(ui.pageTitleWeight / 100).round().clamp(1, 9) - 1]
+            ? FontWeight.values[(ui.pageTitleWeight / 100).round().clamp(1, 9) -
+                  1]
             : ui.displayFontWeight,
         letterSpacing: .37,
         color: apple.label,
@@ -253,7 +257,9 @@ class AppleGroupedCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: color ?? apple.secondaryGroupedBackground,
-        borderRadius: BorderRadius.circular(radius ?? AppleShape.cardRadiusOf(context, ui)),
+        borderRadius: BorderRadius.circular(
+          radius ?? AppleShape.cardRadiusOf(context, ui),
+        ),
         border: Border.all(color: apple.separator, width: .5),
       ),
       child: Padding(padding: padding, child: child),
@@ -398,7 +404,9 @@ class _AppleListTileState extends State<AppleListTile>
                 Positioned.fill(
                   child: IgnorePointer(
                     child: TvFocusOutline(
-                      borderRadius: BorderRadius.circular(10 * AppleShape.scaleOf(context)),
+                      borderRadius: BorderRadius.circular(
+                        10 * AppleShape.scaleOf(context),
+                      ),
                       width: 2,
                     ),
                   ),
@@ -446,7 +454,9 @@ class AppleIconTile extends StatelessWidget {
           end: Alignment.bottomCenter,
           colors: <Color>[Color.lerp(tileColor, iconColor, .15)!, tileColor],
         ),
-        borderRadius: BorderRadius.circular(radius * AppleShape.scaleOf(context)),
+        borderRadius: BorderRadius.circular(
+          radius * AppleShape.scaleOf(context),
+        ),
       ),
       child: Icon(icon, size: iconSize, color: iconColor),
     );

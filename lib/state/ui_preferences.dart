@@ -23,6 +23,7 @@ const double kBackgroundImageScaleMin = 1;
 const double kBackgroundImageScaleMax = 3;
 const double kBackgroundBlurMin = 0;
 const double kBackgroundBlurMax = 32;
+
 /// 全局圆角大小，单位 px：0 = 全直角，16 = 组件原本的圆角，32 = 加倍。
 ///
 /// 内部仍然是系数（px / 16，见 theme/shape_scale.dart），但设置页显示 px：
@@ -39,6 +40,20 @@ const double kHeaderBlurDefault = 14;
 const double kBottomBarBlurMin = 0;
 const double kBottomBarBlurMax = 32;
 const double kBottomBarBlurDefault = 14;
+
+/// Lua VM instruction budget used by plugin calls and the developer console.
+/// -1 disables the budget. Other values are clamped to the supported range.
+const int kLuaVmInstructionLimitUnlimited = -1;
+const int kLuaVmInstructionLimitMin = 10000;
+const int kLuaVmInstructionLimitMax = 0x7FFFFFFFFFFFFFFF;
+const int kLuaVmInstructionLimitDefault = 250000;
+
+int normalizeLuaVmInstructionLimit(int value) {
+  if (value == kLuaVmInstructionLimitUnlimited) {
+    return kLuaVmInstructionLimitUnlimited;
+  }
+  return value.clamp(kLuaVmInstructionLimitMin, kLuaVmInstructionLimitMax);
+}
 
 /// Inline window-capsule paint: the backdrop blur it may run, the tint
 /// opacity that blur sits behind, and the optional custom tint colour.

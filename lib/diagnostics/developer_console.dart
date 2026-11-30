@@ -120,6 +120,7 @@ Lua: 1 + 2 · print("hello") · x = 42 · return x''';
     },
     dataDirectory: '',
     timeout: const Duration(seconds: 3),
+    instructionLimit: state.luaVmInstructionLimit,
   );
 
   Future<String> _command(String source) async {

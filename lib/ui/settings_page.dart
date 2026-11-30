@@ -128,8 +128,7 @@ String _partSuffix(CornerSource source) => switch (source) {
 double _settingsBodyTopPadding(BuildContext context, double bodyTopInset) {
   final double base =
       8 + bodyTopInset + SettingsDetailScaffold.topInsetOf(context);
-  final bool inline =
-      WindowChromeScope.maybeLayoutOf(context)?.inline == true;
+  final bool inline = WindowChromeScope.maybeLayoutOf(context)?.inline == true;
   if (!inline) return base;
   final double belowCapsule = kWindowChromeHeight + 12;
   return base > belowCapsule ? base : belowCapsule;
@@ -332,7 +331,9 @@ class _SettingsCategoryHome extends StatelessWidget {
                           child: AppleGroupedCard(
                             margin: EdgeInsets.zero,
                             child: TvFocusHighlight(
-                              borderRadius: BorderRadius.circular(12 * AppleShape.scaleOf(context)),
+                              borderRadius: BorderRadius.circular(
+                                12 * AppleShape.scaleOf(context),
+                              ),
                               child: AppleListTile(
                                 minHeight: compact
                                     ? (twoColumns ? 88 : 76)
@@ -1072,9 +1073,8 @@ class _SettingsOverview extends StatelessWidget {
                           min: kCornerPxMin,
                           max: kCornerPxMax,
                           divisions: kCornerPxMax.round(),
-                          onChanged: (double value) => unawaited(
-                            state.setCornerPxAndFollow(value),
-                          ),
+                          onChanged: (double value) =>
+                              unawaited(state.setCornerPxAndFollow(value)),
                           action: state.cornerFollowsTheme
                               ? null
                               : SpringTextButton(
@@ -1107,9 +1107,7 @@ class _SettingsOverview extends StatelessWidget {
                             ],
                             onChanged: (CornerSource? value) {
                               if (value != null) {
-                                unawaited(
-                                  state.setCapsuleCornerSource(value),
-                                );
+                                unawaited(state.setCapsuleCornerSource(value));
                               }
                             },
                           ),
@@ -1131,7 +1129,8 @@ class _SettingsOverview extends StatelessWidget {
                           onChanged: (double value) => unawaited(
                             state.setCapsuleCornerPxAndManual(value),
                           ),
-                          action: state.capsuleCornerSource == CornerSource.manual
+                          action:
+                              state.capsuleCornerSource == CornerSource.manual
                               ? SpringTextButton(
                                   key: const ValueKey('capsule-corner-reset'),
                                   onPressed: () => unawaited(
@@ -1148,7 +1147,9 @@ class _SettingsOverview extends StatelessWidget {
                           label: '底边栏圆角',
                           subtitle: '手机 / 平板底部那条玻璃导航药丸',
                           trailing: SettingsChoice<CornerSource>(
-                            key: ValueKey<CornerSource>(state.navBarCornerSource),
+                            key: ValueKey<CornerSource>(
+                              state.navBarCornerSource,
+                            ),
                             value: state.navBarCornerSource,
                             items: <DropdownMenuItem<CornerSource>>[
                               for (final CornerSource source
@@ -1171,14 +1172,19 @@ class _SettingsOverview extends StatelessWidget {
                           valueText:
                               '${_partPx(state, context, part: _CornerPart.navBar).round()} px'
                               '${_partSuffix(state.navBarCornerSource)}',
-                          value: _partPx(state, context, part: _CornerPart.navBar),
+                          value: _partPx(
+                            state,
+                            context,
+                            part: _CornerPart.navBar,
+                          ),
                           min: 0,
                           max: AppleShape.navBarPxMax,
                           divisions: AppleShape.navBarPxMax.round(),
                           onChanged: (double value) => unawaited(
                             state.setNavBarCornerPxAndManual(value),
                           ),
-                          action: state.navBarCornerSource == CornerSource.manual
+                          action:
+                              state.navBarCornerSource == CornerSource.manual
                               ? SpringTextButton(
                                   key: const ValueKey('navbar-corner-reset'),
                                   onPressed: () => unawaited(
@@ -1791,6 +1797,33 @@ class _SettingsOverview extends StatelessWidget {
                             state.setDeveloperConsoleEnabled(value),
                           ),
                         ),
+                        _AppSettingRow(
+                          key: const ValueKey('lua-vm-instruction-limit-row'),
+                          label: 'Lua VM 最大指令数',
+                          subtitle: '默认 250000，最小 10000，输入 -1 表示无限制',
+                          trailing: SpringOutlinedButton(
+                            key: const ValueKey(
+                              'lua-vm-instruction-limit-edit',
+                            ),
+                            onPressed: () async {
+                              final value = await showDialog<int>(
+                                context: context,
+                                builder: (_) => _LuaVmInstructionLimitDialog(
+                                  initial: state.luaVmInstructionLimit,
+                                ),
+                              );
+                              if (value != null) {
+                                await state.setLuaVmInstructionLimit(value);
+                              }
+                            },
+                            child: Text(
+                              state.luaVmInstructionLimit ==
+                                      kLuaVmInstructionLimitUnlimited
+                                  ? context.tr('无限制')
+                                  : '${state.luaVmInstructionLimit}',
+                            ),
+                          ),
+                        ),
                         if (state.developerConsoleEnabled)
                           _AppSettingRow(
                             label: 'Lua 开发者控制台',
@@ -2016,7 +2049,9 @@ class _SettingsOverview extends StatelessWidget {
                           ),
                           const SizedBox(height: 14),
                           ClipRRect(
-                            borderRadius: BorderRadius.circular(12 * AppleShape.scaleOf(context)),
+                            borderRadius: BorderRadius.circular(
+                              12 * AppleShape.scaleOf(context),
+                            ),
                             child: Image.asset(
                               'assets/antiresell.png',
                               width: double.infinity,
@@ -2636,7 +2671,9 @@ class _BackgroundImageCropDialogState
                 final double width = constraints.maxWidth;
                 final double height = width * .56;
                 return ClipRRect(
-                  borderRadius: BorderRadius.circular(14 * AppleShape.scaleOf(context)),
+                  borderRadius: BorderRadius.circular(
+                    14 * AppleShape.scaleOf(context),
+                  ),
                   child: SizedBox(
                     width: width,
                     height: height,
@@ -3048,7 +3085,9 @@ class _AppAccentDialogState extends State<_AppAccentDialog>
                 height: 54,
                 decoration: BoxDecoration(
                   color: _color,
-                  borderRadius: BorderRadius.circular(12 * AppleShape.scaleOf(context)),
+                  borderRadius: BorderRadius.circular(
+                    12 * AppleShape.scaleOf(context),
+                  ),
                   border: Border.all(color: apple.separator, width: .5),
                 ),
               ),
@@ -3218,7 +3257,9 @@ class _AppGradientSlider extends StatelessWidget {
                     height: 14,
                     decoration: BoxDecoration(
                       gradient: LinearGradient(colors: colors),
-                      borderRadius: BorderRadius.circular(7 * AppleShape.scaleOf(context)),
+                      borderRadius: BorderRadius.circular(
+                        7 * AppleShape.scaleOf(context),
+                      ),
                       border: Border.all(color: apple.separator, width: .5),
                     ),
                   ),
@@ -3356,6 +3397,73 @@ class _NetworkProxySectionState extends State<_NetworkProxySection>
       ),
     );
   }
+}
+
+class _LuaVmInstructionLimitDialog extends StatefulWidget {
+  const _LuaVmInstructionLimitDialog({required this.initial});
+  final int initial;
+
+  @override
+  State<_LuaVmInstructionLimitDialog> createState() =>
+      _LuaVmInstructionLimitDialogState();
+}
+
+class _LuaVmInstructionLimitDialogState
+    extends State<_LuaVmInstructionLimitDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: '${widget.initial}',
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final value = int.tryParse(_controller.text.trim());
+    if (value == null ||
+        (value != kLuaVmInstructionLimitUnlimited &&
+            value < kLuaVmInstructionLimitMin)) {
+      setState(() => _error = '请输入 -1，或不小于 $kLuaVmInstructionLimitMin 的整数。');
+      return;
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const TrText('Lua VM 最大指令数'),
+    content: SizedBox(
+      width: 360,
+      child: TextField(
+        key: const ValueKey('lua-vm-instruction-limit-input'),
+        controller: _controller,
+        autofocus: true,
+        keyboardType: const TextInputType.numberWithOptions(signed: true),
+        decoration: InputDecoration(
+          hintText: context.tr('输入 -1 表示无限制'),
+          helperText: context.tr('范围为 -1 或 10000 至 Int.MAX_VALUE'),
+          errorText: _error,
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+        onSubmitted: (_) => _save(),
+      ),
+    ),
+    actions: <Widget>[
+      SpringTextButton(
+        onPressed: () => _controller.text = '$kLuaVmInstructionLimitDefault',
+        child: const TrText('恢复默认'),
+      ),
+      SpringTextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const TrText('取消'),
+      ),
+      SpringTextButton(onPressed: _save, child: const TrText('保存')),
+    ],
+  );
 }
 
 class _ProxyEndpointDialog extends StatefulWidget {

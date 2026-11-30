@@ -16,6 +16,7 @@ import '../utils/media_requests.dart';
 import '../utils/system_http.dart';
 import '../diagnostics/app_log.dart';
 import '../theme/lazer_theme.dart';
+import '../state/ui_preferences.dart';
 import '../ui/layout_system.dart';
 import 'lua_plugin_runtime.dart';
 import 'lua_theme_engine.dart';
@@ -56,6 +57,15 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   PluginManager({this.rootDirectory});
   Directory? rootDirectory;
   final List<InstalledPlugin> _plugins = [];
+  int luaVmInstructionLimit = kLuaVmInstructionLimitDefault;
+
+  void setLuaVmInstructionLimit(int value) {
+    luaVmInstructionLimit = normalizeLuaVmInstructionLimit(value);
+    for (final plugin in _plugins) {
+      plugin.runtime?.setInstructionLimit(luaVmInstructionLimit);
+    }
+  }
+
   List<InstalledPlugin> get plugins => List.unmodifiable(_plugins);
   List<MusicGateway> get gateways => [
     for (final plugin in _plugins)
@@ -121,11 +131,11 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       if (!_listensToPlayerEvents(plugin)) continue;
       unawaited(
         plugin.runtime!
-            .invoke(
-              'player_event',
-              {'type': type, 'data': data, ...data},
-              const Duration(milliseconds: 1500),
-            )
+            .invoke('player_event', {
+              'type': type,
+              'data': data,
+              ...data,
+            }, const Duration(milliseconds: 1500))
             .catchError((Object _) => null),
       );
     }
@@ -566,6 +576,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
           'lua_plugin_data',
           plugin.manifest.id,
         ),
+        instructionLimit: luaVmInstructionLimit,
         networkGranted: plugin.networkGranted,
         socketGranted: plugin.socketGranted,
         socketServerGranted: plugin.socketServerGranted,

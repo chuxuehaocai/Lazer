@@ -24,6 +24,7 @@ import 'lua_vm_probe.dart';
 import 'web_plugin_http_proxy.dart';
 import '../diagnostics/app_log.dart';
 import '../utils/system_http.dart';
+import '../state/ui_preferences.dart';
 
 const _pluginFileMaxBytes = 4 * 1024 * 1024;
 const _pluginFilesMaxBytes = 16 * 1024 * 1024;
@@ -42,6 +43,7 @@ class LuaPluginRuntime {
     this.resources = const <String, String>{},
     required this.dataDirectory,
     this.timeout = const Duration(seconds: 40),
+    this.instructionLimit = kLuaVmInstructionLimitDefault,
     this.httpHandler,
     bool? networkGranted,
     this.socketGranted = false,
@@ -66,6 +68,7 @@ class LuaPluginRuntime {
   final Map<String, String> resources;
   final String dataDirectory;
   final Duration timeout;
+  int instructionLimit;
 
   /// Optional transport for deterministic HTTP integration tests. The
   /// presence of this callback does not grant network permission.
@@ -109,6 +112,15 @@ class LuaPluginRuntime {
 
   void updateProxy({required ProxyMode mode, String? endpoint}) {}
 
+  void setInstructionLimit(int value) {
+    instructionLimit = normalizeLuaVmInstructionLimit(value);
+    final host = _host;
+    if (host != null) {
+      host.instructionLimit = instructionLimit;
+      host.lua.consoleInstructionBudget = instructionLimit;
+    }
+  }
+
   Future<void> _start() async {
     if (_closed) throw const PluginException('插件已停止。');
     AppLog.shared.event('lua', 'starting', {'plugin': manifest.id});
@@ -117,6 +129,7 @@ class LuaPluginRuntime {
       sources,
       resources,
       dataDirectory,
+      instructionLimit: instructionLimit,
       random: _random,
       client: _client,
       externalHttp: httpHandler,
@@ -258,6 +271,7 @@ class _WebPluginHost {
     this.sources,
     this.resources,
     this.dataKey, {
+    this.instructionLimit = kLuaVmInstructionLimitDefault,
     required this.random,
     required this.client,
     this.externalHttp,
@@ -276,6 +290,7 @@ class _WebPluginHost {
   final Map<String, String> sources;
   final Map<String, String> resources;
   final String dataKey;
+  int instructionLimit;
   final Random random;
   final http.Client client;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>)?
@@ -288,7 +303,9 @@ class _WebPluginHost {
   final void Function(Map<String, dynamic> record)? onLog;
   final Future<Object?> Function(String kind, Map<String, dynamic> spec)?
   uiExtensions;
-  final ConsoleCapableLuaState lua = ConsoleCapableLuaState();
+  late final ConsoleCapableLuaState lua = ConsoleCapableLuaState(
+    consoleInstructionBudget: instructionLimit,
+  );
   Map<String, dynamic> storage = <String, dynamic>{};
   final Map<String, String> files = <String, String>{};
   final Set<String> directories = <String>{};
@@ -340,9 +357,15 @@ class _WebPluginHost {
 
     void sync(String name, Object? Function(LuaState) fn) {
       lua.register(name, (state) {
-        final value = fn(state);
-        _push(state, value);
-        return 1;
+        try {
+          final value = fn(state);
+          _push(state, value);
+          return 1;
+        } on Object catch (error) {
+          // Turn Dart-side validation failures into Lua errors so pcall can
+          // catch them and the VM can continue with its stack intact.
+          return state.error2('%s', [error.toString()]);
+        }
       });
     }
 
@@ -756,7 +779,10 @@ class _WebPluginHost {
         return result
       end
     ''';
-    if (!await lua.doStringAsync(bootstrap)) {
+    if (!await lua.withInstructionBudget(
+      instructionLimit,
+      () => lua.doStringAsync(bootstrap),
+    )) {
       throw const FormatException('Bootstrap failed');
     }
     await requireAsyncHostCalls(lua);
@@ -764,7 +790,10 @@ class _WebPluginHost {
     if (source == null || lua.loadString(source) != ThreadStatus.luaOk) {
       throw const FormatException('Invalid entry');
     }
-    await lua.callAsync(0, 1);
+    await lua.withInstructionBudget(
+      instructionLimit,
+      () => lua.callAsync(0, 1),
+    );
     if (!lua.isTable(-1)) {
       throw const FormatException('Entry must return a table');
     }
@@ -772,7 +801,7 @@ class _WebPluginHost {
   }
 
   Future<Object?> invoke(String operation, Object? args) async {
-    return lua.withInstructionBudget(250000, () async {
+    return lua.withInstructionBudget(instructionLimit, () async {
       lua.setTop(0);
       try {
         lua.getGlobal('_plugin');

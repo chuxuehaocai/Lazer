@@ -2,6 +2,7 @@
 // UI through `context.tr`.
 import 'plugin_manifest.dart';
 import '../utils/system_http.dart';
+import '../state/ui_preferences.dart';
 
 /// Web-safe facade. Browser deployments can still inspect plugin metadata;
 /// network plugins are enabled by the native client where ZIP storage and
@@ -15,6 +16,7 @@ class LuaPluginRuntime {
     this.resources = const <String, String>{},
     required this.dataDirectory,
     this.timeout = const Duration(seconds: 40),
+    this.instructionLimit = kLuaVmInstructionLimitDefault,
     this.httpHandler,
     this.networkGranted = false,
     this.socketGranted = false,
@@ -36,6 +38,7 @@ class LuaPluginRuntime {
   final Map<String, String> resources;
   final String dataDirectory;
   final Duration timeout;
+  int instructionLimit;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>)?
   httpHandler;
   final bool networkGranted;
@@ -53,6 +56,11 @@ class LuaPluginRuntime {
   final Future<Object?> Function(Map<String, dynamic> spec)? onPlayerControl;
   final Future<Object?> Function(Map<String, dynamic> spec)? onColors;
   final void Function(Map<String, dynamic> record)? onLog;
+
+  void setInstructionLimit(int value) {
+    instructionLimit = normalizeLuaVmInstructionLimit(value);
+  }
+
   Future<void> start() =>
       Future.error(const PluginException('当前平台不支持 Lua 插件运行时。'));
   Future<Object?> invoke(

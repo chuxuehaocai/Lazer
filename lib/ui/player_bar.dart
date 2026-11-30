@@ -66,6 +66,8 @@ typedef _PlayerBarSignature = (
   AppLayoutStyle,
   AppBackgroundMode,
   bool,
+  bool,
+  double,
 );
 
 class _AppPlayerBarState extends State<AppPlayerBar>
@@ -88,6 +90,8 @@ class _AppPlayerBarState extends State<AppPlayerBar>
     state.layoutStyle,
     state.backgroundMode,
     state.supportsCurrentMusic(MusicCapability.comments),
+    state.bottomBarBlurEnabled,
+    state.bottomBarBlur,
   );
 
   @override
@@ -232,8 +236,8 @@ class _AppPlayerBarState extends State<AppPlayerBar>
         borderRadius: widget.floating
             ? BorderRadius.circular(999 * AppleShape.scaleOf(context))
             : BorderRadius.zero,
-        blurSigma: 16,
-        color: apple.glassStrong,
+        blurSigma: state.bottomBarBlurEnabled ? state.bottomBarBlur : 0,
+        color: state.bottomBarBlurEnabled ? apple.glass : apple.glassStrong,
         border: widget.floating
             ? Border.all(color: apple.separator, width: .5)
             : Border(top: BorderSide(color: apple.separator, width: .5)),
@@ -499,8 +503,11 @@ class _NowPlayingTileState extends State<_NowPlayingTile>
         ? ui.playerBarArtistSize
         : 11;
     final FontWeight artistWeight = ui.playerBarArtistWeight > 0
-        ? FontWeight
-              .values[(ui.playerBarArtistWeight / 100).round().clamp(1, 9) - 1]
+        ? FontWeight.values[(ui.playerBarArtistWeight / 100).round().clamp(
+                1,
+                9,
+              ) -
+              1]
         : ui.labelFontWeight;
     return MouseRegion(
       onEnter: (_) => setState(() => _hovering = true),

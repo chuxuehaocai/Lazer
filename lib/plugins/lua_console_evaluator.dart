@@ -3,9 +3,13 @@ import 'package:lua_dardo_plus/lua.dart';
 // ignore: implementation_imports
 import 'package:lua_dardo_plus/src/state/lua_state_impl.dart';
 
-/// Normal plugin calls have no quota. Interactive chunks share a finite budget
-/// across nested calls, including protected calls, so loops cannot freeze the UI.
+/// Plugin calls and interactive chunks share a configurable budget across nested
+/// calls, including protected calls, so loops cannot freeze the UI.
 class ConsoleCapableLuaState extends LuaStateImpl {
+  ConsoleCapableLuaState({this.consoleInstructionBudget = 20000});
+
+  /// Budget for interactive snippets. A negative value means unlimited.
+  int consoleInstructionBudget;
   int? _remaining;
 
   /// Bounds normal plugin calls as well as interactive console snippets. A
@@ -16,7 +20,7 @@ class ConsoleCapableLuaState extends LuaStateImpl {
     Future<T> Function() action,
   ) async {
     final int? previous = _remaining;
-    _remaining = budget;
+    _remaining = budget < 0 ? null : budget;
     try {
       return await action();
     } finally {
@@ -62,7 +66,7 @@ class ConsoleCapableLuaState extends LuaStateImpl {
     // Coroutine states do not inherit the instruction counter. Interactive
     // sessions deliberately keep their code on this one bounded state.
     setTop(0);
-    _remaining = 20000;
+    _remaining = consoleInstructionBudget < 0 ? null : consoleInstructionBudget;
     try {
       final text = source.startsWith('=') ? source.substring(1) : source;
       var expression = false;
