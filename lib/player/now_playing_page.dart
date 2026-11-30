@@ -31,6 +31,7 @@ import '../utils/cover_save.dart';
 import '../widgets/accessible_controls.dart';
 import '../widgets/animated_notice.dart';
 import '../widgets/animated_track_cover.dart';
+import '../widgets/apple_like_waves.dart';
 import '../widgets/catalog_links.dart';
 import '../widgets/windows_backdrop.dart';
 import '../widgets/copyable_song_title.dart';
@@ -1488,6 +1489,13 @@ class _PlaybackTransport extends StatelessWidget {
             AnimatedNotice(
               message: state.playbackError,
               onDismiss: state.clearPlaybackError,
+            ),
+            AppleLikeWaves(
+              state: state,
+              height: state.audioReady ? (edgeToEdge ? 22 : 26) : 0,
+              color: contrastingLabel(
+                AppleSemanticColors.of(context).background,
+              ).withValues(alpha: .78),
             ),
             PlayerSeekBar(state: state),
             SizedBox(height: edgeToEdge ? 0 : AppSpacing.sm),

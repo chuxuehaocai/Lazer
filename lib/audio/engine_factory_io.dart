@@ -79,6 +79,7 @@ class AudioEngineSelection {
 Future<AudioEngineSelection> createAudioEngine({
   bool preferNative = true,
   bool autoMixEnabled = false,
+  String? libmpvPath,
   LazerDeviceSettings deviceSettings = const LazerDeviceSettings(),
 }) async {
   AudioEnginePathDecision decision = planAudioEnginePath(
@@ -156,7 +157,15 @@ Future<AudioEngineSelection> createAudioEngine({
   debugPrint(
     'Audio engine: falling back to just_audio (${decision.detail ?? decision.fallback!.name})',
   );
-  JustAudioMediaKit.ensureInitialized();
+  try {
+    JustAudioMediaKit.ensureInitialized(libmpv: libmpvPath);
+  } catch (error) {
+    // An external library may be removed or have an incompatible ABI between
+    // launches. Fall back to the bundled media_kit library and keep playback
+    // available while exposing the reason in the diagnostic log.
+    debugPrint('Audio engine: external libmpv could not load: $error');
+    JustAudioMediaKit.ensureInitialized();
+  }
   JustAudioMediaKit.prefetchPlaylist = true;
   // Keep both decoders available so the setting also works when enabled during
   // playback; this remains the system backend, independent of engine choice.

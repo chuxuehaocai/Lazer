@@ -199,6 +199,7 @@ Future<void> main(List<String> args) async {
         final Future<AudioEngineSelection> selectionFuture = createAudioEngine(
           preferNative: prefs.getBool('hifi_native_engine') ?? true,
           autoMixEnabled: prefs.getBool('lazer_automix_enabled') ?? false,
+          libmpvPath: prefs.getString('lazer_system_mpv_path'),
         );
         final bool television = await televisionFuture;
         final bool tablet = await tabletFuture;

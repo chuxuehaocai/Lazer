@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:file_selector/file_selector.dart';
 
 import '../audio/native/imported_engine.dart';
 import '../l10n/app_localizations.dart';
@@ -26,6 +27,49 @@ class _AudioEngineSettingsState extends State<AudioEngineSettings>
   String? _error;
   bool get _bundledOnly =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  bool get _supportsExternalMpv =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.state.addListener(_stateChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant AudioEngineSettings oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state != widget.state) {
+      oldWidget.state.removeListener(_stateChanged);
+      widget.state.addListener(_stateChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.state.removeListener(_stateChanged);
+    super.dispose();
+  }
+
+  void _stateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _pickMpv() async {
+    final XFile? file = await openFile();
+    if (file != null && file.path.trim().isNotEmpty) {
+      await widget.state.setSystemMpvLibraryPath(file.path);
+    }
+  }
+
+  String _mpvFileName(String path) {
+    final int slash = path.lastIndexOf('/') > path.lastIndexOf('\\')
+        ? path.lastIndexOf('/')
+        : path.lastIndexOf('\\');
+    return slash < 0 ? path : path.substring(slash + 1);
+  }
 
   Future<void> _import() async {
     setState(() {
@@ -78,6 +122,37 @@ class _AudioEngineSettingsState extends State<AudioEngineSettings>
             },
           ),
         ),
+        if (_supportsExternalMpv)
+          AppleListTile(
+            key: const ValueKey('libmpv-library-choice'),
+            padding: SettingsSpacing.rowPadding,
+            minHeight: SettingsSpacing.rowMinHeight,
+            title: context.tr('兼容播放 libmpv'),
+            subtitle: context.tr(
+              widget.state.systemMpvLibraryPath == null
+                  ? '使用应用内置 libmpv；也可选择系统 libmpv 文件'
+                  : context
+                        .tr('已选择外部 libmpv：{file}；重启后生效')
+                        .replaceAll(
+                          '{file}',
+                          _mpvFileName(widget.state.systemMpvLibraryPath!),
+                        ),
+            ),
+            trailing: SpringTextButton(
+              key: const ValueKey('choose-libmpv'),
+              onPressed: _pickMpv,
+              child: TrText('选择文件'),
+            ),
+          ),
+        if (_supportsExternalMpv && widget.state.systemMpvLibraryPath != null)
+          AppleListTile(
+            key: const ValueKey('restore-bundled-libmpv'),
+            padding: SettingsSpacing.rowPadding,
+            minHeight: SettingsSpacing.rowMinHeight,
+            title: context.tr('恢复内置 libmpv'),
+            onTap: () => unawaited(widget.state.setSystemMpvLibraryPath(null)),
+            trailing: const Icon(Icons.chevron_right_rounded),
+          ),
         if (!_bundledOnly)
           AppleListTile(
             padding: SettingsSpacing.rowPadding,

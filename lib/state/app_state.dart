@@ -2071,6 +2071,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   }
 
   String? importedEnginePath;
+  String? systemMpvLibraryPath;
 
   /// Whether the mobile system media controls carry the current lyric line.
   ///
@@ -2099,6 +2100,17 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       await prefs.remove('lazer_native_engine_path');
     } else {
       await prefs.setString('lazer_native_engine_path', path);
+    }
+  }
+
+  Future<void> setSystemMpvLibraryPath(String? path) async {
+    systemMpvLibraryPath = path;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    if (path == null) {
+      await prefs.remove('lazer_system_mpv_path');
+    } else {
+      await prefs.setString('lazer_system_mpv_path', path);
     }
   }
 
@@ -3060,6 +3072,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
           (prefs.getDouble(lyricLineSpacingKey) ?? kLyricsLineSpacingDefault)
               .clamp(kLyricsLineSpacingMin, kLyricsLineSpacingMax);
       importedEnginePath = prefs.getString('lazer_native_engine_path');
+      systemMpvLibraryPath = prefs.getString('lazer_system_mpv_path');
       systemMediaLyrics = prefs.getBool('lazer_system_media_lyrics') ?? true;
       await prefs.remove('lazer_show_artwork_with_lyrics');
       paletteMode = AppPaletteModeLabels.parse(

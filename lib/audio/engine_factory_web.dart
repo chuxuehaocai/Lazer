@@ -36,6 +36,7 @@ class AudioEngineSelection {
 Future<AudioEngineSelection> createAudioEngine({
   bool preferNative = true,
   bool autoMixEnabled = false,
+  String? libmpvPath,
 }) async {
   final AudioEngine platform = AutoMixAudioEngine(
     enabled: autoMixEnabled,
