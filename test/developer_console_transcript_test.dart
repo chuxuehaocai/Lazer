@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lazer_nextgen/diagnostics/console_session.dart';
 import 'package:lazer_nextgen/diagnostics/developer_console.dart';
+import 'package:lazer_nextgen/diagnostics/exception_policy.dart';
 import 'package:lazer_nextgen/theme/apple_design.dart';
 import 'package:lazer_nextgen/ui/developer_console_page.dart';
 
@@ -81,16 +82,16 @@ void main() {
   testWidgets('console transcript paints every line into one text block', (
     tester,
   ) async {
-    final session = _Session(
-      const <ConsoleEntry>[
-        ConsoleEntry('1 + 2', input: true),
-        ConsoleEntry('3'),
-        ConsoleEntry('bad argument', error: true),
-      ],
-    );
+    final session = _Session(const <ConsoleEntry>[
+      ConsoleEntry('1 + 2', input: true),
+      ConsoleEntry('3'),
+      ConsoleEntry('bad argument', error: true),
+    ]);
     addTearDown(session.dispose);
 
-    await tester.pumpWidget(_host(DeveloperConsoleView.remote(session: session)));
+    await tester.pumpWidget(
+      _host(DeveloperConsoleView.remote(session: session)),
+    );
     await tester.pump();
 
     // One text widget carries the whole transcript; nothing is one box per line.
@@ -104,12 +105,15 @@ void main() {
     tester,
   ) async {
     captureClipboard(tester);
-    final session = _Session(
-      const <ConsoleEntry>[ConsoleEntry('north line'), ConsoleEntry('south line')],
-    );
+    final session = _Session(const <ConsoleEntry>[
+      ConsoleEntry('north line'),
+      ConsoleEntry('south line'),
+    ]);
     addTearDown(session.dispose);
 
-    await tester.pumpWidget(_host(DeveloperConsoleView.remote(session: session)));
+    await tester.pumpWidget(
+      _host(DeveloperConsoleView.remote(session: session)),
+    );
     await tester.pump();
 
     // Ctrl+A takes the whole block, not just the line under the cursor.
@@ -146,12 +150,64 @@ void main() {
     );
     addTearDown(session.dispose);
 
-    await tester.pumpWidget(_host(DeveloperConsoleView.remote(session: session)));
+    await tester.pumpWidget(
+      _host(DeveloperConsoleView.remote(session: session)),
+    );
     await tester.pump();
     await tester.tap(find.text('实时日志'));
     await tester.pump();
 
     final text = tester.widget<Text>(_inTranscript(find.byType(Text)));
     expect(text.textSpan!.toPlainText(), '[a] one\n[b] two\n[c] three');
+  });
+
+  testWidgets('Lua log tab keeps only the Lua VM events', (tester) async {
+    final session = _Session(
+      const <ConsoleEntry>[],
+      logs:
+          '[lua.vm] crash {"plugin":"demo"}\n'
+          '[console] execute {"kind":"lua"}\n'
+          '[lua] started {"plugin":"demo"}\n'
+          '[lua.plugin] info {"plugin":"demo"}',
+    );
+    addTearDown(session.dispose);
+
+    await tester.pumpWidget(
+      _host(DeveloperConsoleView.remote(session: session)),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Lua 日志'));
+    await tester.pump();
+
+    final text = tester.widget<Text>(_inTranscript(find.byType(Text)));
+    expect(
+      text.textSpan!.toPlainText(),
+      '[lua.vm] crash {"plugin":"demo"}\n'
+      '[lua] started {"plugin":"demo"}\n'
+      '[lua.plugin] info {"plugin":"demo"}',
+    );
+  });
+
+  testWidgets('the error dialog option is off by default and toggles', (
+    tester,
+  ) async {
+    await ExceptionPolicy.shared.setDialogEnabled(false);
+    addTearDown(() => ExceptionPolicy.shared.setDialogEnabled(false));
+    final session = _Session(const <ConsoleEntry>[ConsoleEntry('1 + 2')]);
+    addTearDown(session.dispose);
+
+    await tester.pumpWidget(
+      _host(DeveloperConsoleView.remote(session: session)),
+    );
+    await tester.pump();
+
+    final toggle = find.byKey(const ValueKey('developer-console-error-dialog'));
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    expect(ExceptionPolicy.shared.dialogEnabled, isFalse);
+
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(ExceptionPolicy.shared.dialogEnabled, isTrue);
   });
 }

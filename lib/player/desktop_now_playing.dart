@@ -24,7 +24,6 @@ import '../theme/paper_widgets.dart';
 import '../tv/tv_mode.dart';
 import '../widgets/accessible_controls.dart';
 import '../widgets/animated_notice.dart';
-import '../widgets/apple_like_waves.dart';
 import '../widgets/copyable_song_title.dart';
 import '../widgets/player_seek_bar.dart';
 import '../widgets/interaction_feedback.dart';
@@ -1149,11 +1148,6 @@ class _DesktopDock extends StatelessWidget {
                         ),
                       ),
                     ],
-                  ),
-                  AppleLikeWaves(
-                    state: state,
-                    height: 22,
-                    color: context.colors.clayDeep.withValues(alpha: .84),
                   ),
                   Center(
                     child: ConstrainedBox(

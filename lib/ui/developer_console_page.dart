@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../diagnostics/app_log.dart';
 import '../diagnostics/console_session.dart';
 import '../diagnostics/developer_console.dart';
+import '../diagnostics/exception_policy.dart';
 import '../widgets/spring_buttons.dart';
 import '../widgets/accessible_controls.dart';
 import '../theme/apple_design.dart';
@@ -23,6 +24,10 @@ class DeveloperConsolePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DeveloperConsoleView(state: state);
 }
+
+/// What the transcript paints: the console itself, every log line, or only the
+/// Lua VM events the runtime and the plugin manager write.
+enum _ConsolePane { console, logs, lua }
 
 class DeveloperConsoleView extends StatefulWidget {
   const DeveloperConsoleView({super.key, required this.state}) : session = null;
@@ -45,7 +50,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
   late bool _ownsConsole;
   int _historyIndex = 0;
   String _draft = '';
-  bool _showLogs = false;
+  _ConsolePane _pane = _ConsolePane.console;
 
   @override
   void initState() {
@@ -156,7 +161,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
   ) {
     final colors = Theme.of(context).colorScheme;
     final spans = <InlineSpan>[];
-    if (_showLogs) {
+    if (_pane != _ConsolePane.console) {
       if (logLines.isNotEmpty) spans.add(TextSpan(text: logLines.join('\n')));
     } else {
       for (var i = 0; i < entries.length; i++) {
@@ -186,6 +191,43 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
     );
   }
 
+  /// Log lines the Lua VM and the plugin manager write: `[lua]`, `[lua.vm]`
+  /// and `[lua.plugin]`.
+  static final RegExp _luaLogScope = RegExp(r'\[lua(\.|\])');
+
+  /// The developer option that decides whether an uncaught error interrupts.
+  ///
+  /// Off by default: an error is always logged and dumped, and turning this on
+  /// only adds a dialog with the message and its stack.
+  Widget _exceptionSwitch(BuildContext context) {
+    final theme = Theme.of(context);
+    return AnimatedBuilder(
+      animation: ExceptionPolicy.shared,
+      builder: (context, _) => Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(context.tr('异常时弹窗提示'), style: theme.textTheme.bodyMedium),
+                Text(
+                  context.tr('未捕获的异常除写入日志外，再弹窗显示错误与调用栈；默认只写入日志。'),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            key: const ValueKey('developer-console-error-dialog'),
+            value: ExceptionPolicy.shared.dialogEnabled,
+            onChanged: (bool value) =>
+                unawaited(ExceptionPolicy.shared.setDialogEnabled(value)),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final enabled = _console.enabled;
@@ -193,12 +235,18 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
       context,
     ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace');
     final filter = _filter.text.toLowerCase();
-    final List<String> filteredLogs = _showLogs
-        ? _console.logs
+    // The Lua pane keeps only the VM lifecycle, crash and restart events the
+    // runtime and the plugin manager write; the log pane keeps everything.
+    final List<String> filteredLogs = _pane == _ConsolePane.console
+        ? const <String>[]
+        : _console.logs
               .split('\n')
               .where((line) => line.toLowerCase().contains(filter))
-              .toList()
-        : const <String>[];
+              .where(
+                (line) =>
+                    _pane != _ConsolePane.lua || _luaLogScope.hasMatch(line),
+              )
+              .toList();
     final (logLines, hiddenLogLines) = _renderedLogs(filteredLogs);
     final entries = _console.entries;
     final double inset = SettingsDetailHost.isEmbedded(context) ? 32 : 20;
@@ -242,6 +290,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     heading,
+                    _exceptionSwitch(context),
                     Wrap(
                       spacing: 8,
                       runSpacing: 4,
@@ -249,13 +298,21 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
                       children: [
                         ChoiceChip(
                           label: Text(context.tr('控制台')),
-                          selected: !_showLogs,
-                          onSelected: (_) => setState(() => _showLogs = false),
+                          selected: _pane == _ConsolePane.console,
+                          onSelected: (_) =>
+                              setState(() => _pane = _ConsolePane.console),
                         ),
                         ChoiceChip(
                           label: Text(context.tr('实时日志')),
-                          selected: _showLogs,
-                          onSelected: (_) => setState(() => _showLogs = true),
+                          selected: _pane == _ConsolePane.logs,
+                          onSelected: (_) =>
+                              setState(() => _pane = _ConsolePane.logs),
+                        ),
+                        ChoiceChip(
+                          label: Text(context.tr('Lua 日志')),
+                          selected: _pane == _ConsolePane.lua,
+                          onSelected: (_) =>
+                              setState(() => _pane = _ConsolePane.lua),
                         ),
                         SpringTextButton(
                           onPressed: _console.busy
@@ -269,7 +326,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
                           onPressed: () => Clipboard.setData(
                             ClipboardData(
                               text: AppLog.redact(
-                                _showLogs
+                                _pane != _ConsolePane.console
                                     ? filteredLogs.join('\n')
                                     : entries
                                           .map(
@@ -291,7 +348,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
                           onPressed: _console.busy
                               ? null
                               : () {
-                                  if (_showLogs) {
+                                  if (_pane != _ConsolePane.console) {
                                     unawaited(_console.clearLogs());
                                   } else {
                                     unawaited(_run('/clear'));
@@ -300,7 +357,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
                         ),
                       ],
                     ),
-                    if (_showLogs)
+                    if (_pane != _ConsolePane.console)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         child: TextField(
@@ -321,7 +378,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ),
-                    if (_showLogs && hiddenLogLines > 0)
+                    if (_pane != _ConsolePane.console && hiddenLogLines > 0)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Text(
@@ -337,12 +394,14 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
                           color: AppleSemanticColors.of(
                             context,
                           ).secondaryGroupedBackground,
-                          borderRadius: BorderRadius.circular(12 * AppleShape.scaleOf(context)),
+                          borderRadius: BorderRadius.circular(
+                            12 * AppleShape.scaleOf(context),
+                          ),
                           border: Border.all(
                             color: Theme.of(context).dividerColor,
                           ),
                         ),
-                        child: entries.isEmpty && !_showLogs
+                        child: _pane == _ConsolePane.console && entries.isEmpty
                             ? Center(
                                 child: Text(
                                   context.tr('输入 /help 查看指令，或尝试 1 + 2。'),
@@ -351,7 +410,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
                             : _transcript(context, mono, entries, logLines),
                       ),
                     ),
-                    if (!_showLogs) ...[
+                    if (_pane == _ConsolePane.console) ...[
                       const SizedBox(height: 12),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.end,

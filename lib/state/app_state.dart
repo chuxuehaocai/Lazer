@@ -3209,7 +3209,9 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _playing = true;
     _ensureTicker();
     notifyListeners();
-    unawaited(_startAudio(resumeAt: resumeAt));
+    // The restored queue is reopened without the listener pressing anything, so
+    // this load reports its failures quietly: see [_abandonAutoResume].
+    unawaited(_startAudio(resumeAt: resumeAt, autoResume: true));
   }
 
   Future<void> _restorePlaybackSnapshot(int initialQueueActivity) async {
@@ -5259,8 +5261,16 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   /// [recovering] marks a reload this app started because the output was lost:
   /// it keeps the retry budgets already spent on this source, so a device that
   /// fails every open cannot loop.
-  Future<void> _startAudio({Duration? resumeAt, bool recovering = false}) {
-    final future = _startAudioImpl(resumeAt: resumeAt, recovering: recovering);
+  Future<void> _startAudio({
+    Duration? resumeAt,
+    bool recovering = false,
+    bool autoResume = false,
+  }) {
+    final future = _startAudioImpl(
+      resumeAt: resumeAt,
+      recovering: recovering,
+      autoResume: autoResume,
+    );
     _audioOpening = future;
     unawaited(
       future.then<void>((_) {
@@ -5282,6 +5292,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     Duration? resumeAt,
     bool recovering = false,
     bool retrying = false,
+    bool autoResume = false,
   }) async {
     _sampleListening();
     ++_listeningRevision;
@@ -5316,7 +5327,14 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
         // A dead session is not a property of this song. Skipping through the
         // queue looking for one that plays turns "log in again" into a player
         // that appears to jump tracks on its own.
-        if (error is MusicGatewayException && error.authenticationFailure) {
+        if (autoResume) {
+          // The restored queue named a song, not a stream address: the plugin
+          // that answers for it may still be starting, so this first automatic
+          // open is asked to try again on its own — a visible error here is a
+          // player the listener has to repair by hand before anything plays.
+          _abandonAutoResume('resolve_failed');
+        } else if (error is MusicGatewayException &&
+            error.authenticationFailure) {
           _failPlayback('登录已过期，请重新登录后重试。');
         } else if (!_skipUnavailableTrack()) {
           _failPlayback(_friendly(error));
@@ -5333,13 +5351,19 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     unawaited(_loadLyrics());
     unawaited(_loadCurrentArtwork());
     if (url == null || url.isEmpty) {
-      if (!_skipUnavailableTrack()) {
+      if (autoResume) {
+        _abandonAutoResume('empty_url');
+      } else if (!_skipUnavailableTrack()) {
         _failPlayback('这首歌暂时无法播放，请换一首。');
       }
       return;
     }
     if (engine == null) {
-      _failPlayback('当前设备没有可用的音频播放器。');
+      if (autoResume) {
+        _abandonAutoResume('no_engine');
+      } else {
+        _failPlayback('当前设备没有可用的音频播放器。');
+      }
       return;
     }
     final QueueAudioEngine? queueEngine = _queueEngine;
@@ -5396,8 +5420,15 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
         }
         return;
       }
+      // A loopback address was minted by the plugin that answered the resolve, so
+      // a platform that reports the miss as an open/decode error still has an
+      // address worth asking the provider about again: the plugin may have
+      // restarted and handed out a new port since. Ordinary sources keep the
+      // existing classification.
       final bool retryable =
-          _retryableStreamResolve(error) || error is StateError;
+          _retryableStreamResolve(error) ||
+          error is StateError ||
+          isLoopbackStreamUrl(url);
       if (generation == _generation && !retrying && retryable) {
         // Opening a freshly resolved URL can still fail once when the CDN or
         // decoder is waking up from the background. Re-resolve and reopen one
@@ -5415,10 +5446,17 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
           resumeAt: resumeAt,
           recovering: recovering,
           retrying: true,
+          autoResume: autoResume,
         );
         return;
       }
-      if (generation == _generation) _failPlayback('音频加载失败，请重试。');
+      if (generation == _generation) {
+        if (autoResume) {
+          _abandonAutoResume('open_failed');
+        } else {
+          _failPlayback('音频加载失败，请重试。');
+        }
+      }
       return;
     }
     if (generation != _generation) return;
@@ -5730,6 +5768,13 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _realActive = false;
     playbackError = null;
     _position = resumeAt;
+    if (isLoopbackStreamUrl(streamUrl)) {
+      // The dead download was a plugin's own proxy address: reopening the same
+      // string reopens a stream that no longer exists. Ask the provider for the
+      // song again and reload whatever it now serves.
+      unawaited(_recoverFailedStream('网络不佳，播放已中断。'));
+      return;
+    }
     unawaited(() async {
       if (!await _reloadStream(streamUrl) &&
           _playing &&
@@ -5855,6 +5900,13 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       return;
     }
     if (url == null || url.isEmpty) return;
+    // A plugin-minted loopback address names a server that dies with the plugin
+    // session. Parking one in the engine's queue means the platform opens it
+    // minutes later — after the plugin restarted and handed out a new port — which
+    // is exactly the `Failed to open …/videoplayback` this was reported as. The
+    // boundary resolves the song again instead.
+    final Track? queuedTrack = next < _queue.length ? _queue[next] : null;
+    if (queuedTrack != null && _isPluginStreamUrl(queuedTrack, url)) return;
     // Some engines can cross the boundary before append's Future completes.
     // Bind the requested song first so that event can be adopted immediately.
     _queuedNextIndex = next;
@@ -6476,6 +6528,45 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       return true;
     }
     return false;
+  }
+
+  /// Ends an automatic restart of the restored queue without naming an error.
+  ///
+  /// A queue restored from the last launch names songs, not stream addresses. The
+  /// plugin that answers for those songs starts with the app, so at the moment
+  /// this load runs its server, port or account may not exist yet. Reporting that
+  /// first miss as a playback error turned a slow plugin start into a player the
+  /// listener had to repair by hand before anything would play again. Parking the
+  /// track at the restored position keeps the rail honest and leaves Play — or the
+  /// next track — to open it again; an explicit load keeps reporting its own
+  /// failures.
+  void _abandonAutoResume(String reason) {
+    AppLog.shared.event('playback', 'auto_resume_skipped', {'reason': reason});
+    _playing = false;
+    _realActive = false;
+    playbackError = null;
+    _resumePositionOnOpen = _position > Duration.zero;
+    _clearQueuedNext();
+    _ticker?.cancel();
+    _schedulePlaybackSnapshot(immediate: true);
+    notifyListeners();
+  }
+
+  /// Whether [url] is a loopback address minted by the plugin answering [track].
+  ///
+  /// The app's own stream gate is loopback too, but it lives for this launch and
+  /// its token stays valid; a plugin's proxy is torn down with the plugin, so only
+  /// a manager-provided connection makes an address disposable.
+  bool _isPluginStreamUrl(Track track, String url) {
+    if (!isLoopbackStreamUrl(url)) return false;
+    if (networkSources.ownsTrackId(track.id)) return false;
+    final MusicId? id = MusicId.tryParse(track.id);
+    if (id == null) return false;
+    final String key =
+        '${Uri.encodeComponent(id.provider)}:${Uri.encodeComponent(id.connection)}';
+    return pluginManager.gateways.any(
+      (gateway) => GatewayRegistry.keyOf(gateway) == key,
+    );
   }
 
   void _failPlayback(String message) {

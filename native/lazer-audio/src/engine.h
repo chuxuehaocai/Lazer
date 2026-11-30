@@ -5,6 +5,7 @@
 #ifndef LAZER_AUDIO_ENGINE_H
 #define LAZER_AUDIO_ENGINE_H
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -52,6 +53,7 @@ public:
     int32_t setDevice(const LazerAudioDeviceConfig &device);
     void snapshot(LazerAudioSnapshot &out);
     void streamInfo(LazerAudioStreamInfo &out);
+    int32_t readSamples(float *out, int32_t capacity);
     [[nodiscard]] const std::string &lastError() const { return lastError_; }
     int32_t readLog(int32_t *level, char *message, uint32_t capacity) {
         return log_.read(level, message, capacity);
@@ -309,6 +311,17 @@ private:
     std::atomic<int32_t> limiterGainReductionMilliDb_{0};
     std::atomic<uint64_t> outputClippedSampleCount_{0};
     std::atomic<bool> outputTelemetryValid_{false};
+    /* Analysis tap for the visualizer. `accept()` writes one mono sample per output-rate frame
+     * right after the DSP chain runs, and `readSamples` copies the newest window out. It is a
+     * plain ring under a short lock rather than an atomic buffer: the only reader is a UI frame
+     * loop, and the alternative — a lock-free writer — would let a reader see a block that is
+     * still being written. Bit-perfect, DoP and native DSD bypass the float path entirely, so a
+     * tap that stays at zero is the honest answer there. */
+    mutable std::mutex analysisMutex_;
+    static constexpr size_t kAnalysisSampleCapacity = 2048;
+    std::array<float, kAnalysisSampleCapacity> analysisSamples_{};
+    size_t analysisWriteIndex_ = 0;
+    size_t analysisSampleCount_ = 0;
     uint64_t ditherState_ = 0x9e3779b97f4a7c15ULL;
     uint8_t dopNextMarker_ = 0x05;
 

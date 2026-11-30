@@ -107,7 +107,30 @@ class PluginMarket extends ChangeNotifier with BuildSafeNotifier {
   StreamIterator<List<int>>? _downloadReader;
   Future<void>? _restoring;
 
-  Future<void> restore() => _restoring ??= _restore();
+  /// The smallest progress change worth a rebuild of the page.
+  ///
+  /// An archive arrives in thousands of chunks. Reporting every one of them
+  /// rebuilt the whole market page — its command row and its accessibility
+  /// nodes included — once per chunk, which is how a download turns into a UI
+  /// thread with no frame to spare. The bar is a few pixels tall; fifty steps
+  /// across it are indistinguishable from one step per chunk.
+  static const double _progressStep = .02;
+
+  /// Reloads the saved source and catalogue once per process.
+  ///
+  /// A failed attempt is forgotten instead of being cached for the life of the
+  /// app: the page retries on its next visit and can show the source again.
+  Future<void> restore() {
+    final Future<void>? pending = _restoring;
+    if (pending != null) return pending;
+    return _restoring = _restore().catchError((Object failure, StackTrace _) {
+      _restoring = null;
+      if (_disposed) return;
+      error = failure is FormatException ? failure.message : '$failure';
+      loading = false;
+      notifyListeners();
+    });
+  }
 
   Future<void> _restore() async {
     final prefs = await SharedPreferences.getInstance();
@@ -214,10 +237,15 @@ class PluginMarket extends ChangeNotifier with BuildSafeNotifier {
         bytes.add(chunk);
         if (transfer != null) {
           final length = response.contentLength;
-          progress = length != null && length > 0
+          final double? next = length != null && length > 0
               ? bytes.length / length
               : null;
-          notifyListeners();
+          final double? previous = progress;
+          progress = next;
+          if (next != null &&
+              (previous == null || (next - previous).abs() >= _progressStep)) {
+            notifyListeners();
+          }
         }
       }
       if (_disposed || transfer != null && transfer != _download) {

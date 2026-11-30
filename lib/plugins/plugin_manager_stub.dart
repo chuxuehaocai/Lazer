@@ -83,6 +83,23 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   ]);
 
   void notifyProxyUpdated({required ProxyMode mode, String? endpoint}) {}
+
+  /// The plugin whose automatic restart budget ran out, or null.
+  ///
+  /// This platform has no Lua VM to restart, so no dialog is ever requested;
+  /// the accessors keep every build's plugin manager identical for the shell.
+  String? get restartFailureNotice => null;
+
+  /// Reads and clears the pending restart notice; always empty here.
+  String? acknowledgeRestartFailure() => null;
+
+  /// Consecutive failed automatic restarts for [id]; always zero here.
+  int restartFailuresFor(String id) => 0;
+
+  /// Pause before a second restart attempt. This platform restarts nothing, so
+  /// the field only keeps every build's plugin manager signature identical.
+  Duration vmRestartDelay = const Duration(milliseconds: 400);
+
   Future<void> Function(String pluginId)? beforeChange;
   Future<void> Function()? afterChange;
   Future<bool> Function(InstalledPlugin plugin, String permission)?

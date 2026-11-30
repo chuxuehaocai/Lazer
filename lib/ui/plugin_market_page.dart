@@ -120,9 +120,22 @@ class _PluginMarketViewState extends State<PluginMarketView>
     }
   }
 
+  /// The notifiers this page follows, while it is the page on screen.
+  ///
+  /// A subview stays mounted while another page of the settings host covers it,
+  /// and the host mutes its tickers for exactly that time. Following the
+  /// catalogue from behind another page kept rebuilding a page nobody can see,
+  /// and every rebuild pushes an accessibility update to the platform — the one
+  /// thing the Windows bridge answers on its own thread. Read [TickerMode] so
+  /// this page rebuilds with current data the moment it comes back.
+  Listenable _reports(BuildContext context) =>
+      TickerMode.valuesOf(context).enabled
+      ? Listenable.merge([market, widget.state.pluginManager])
+      : Listenable.merge(const []);
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: Listenable.merge([market, widget.state.pluginManager]),
+    animation: _reports(context),
     builder: (context, _) {
       final locale = Localizations.localeOf(context).toLanguageTag();
       final entries = market.plugins

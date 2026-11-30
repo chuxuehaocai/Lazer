@@ -59,6 +59,7 @@ class LuaPluginRuntime {
     this.onPlayerControl,
     this.onColors,
     this.onLog,
+    this.onVmCrash,
   }) : networkGranted = networkGranted ?? false;
 
   final PluginManifest manifest;
@@ -94,6 +95,14 @@ class LuaPluginRuntime {
   /// Dart-side shell state, so a plugin behaves the same on the web demo.
   final Future<Object?> Function(Map<String, dynamic> spec)? onColors;
   final void Function(Map<String, dynamic> record)? onLog;
+
+  /// Reports a VM that died on its own so its owner can rebuild it.
+  ///
+  /// The browser runtime keeps its VM on the UI isolate, so an exhausted
+  /// instruction budget or a thrown interpreter error leaves the same kind of
+  /// dead VM the native worker leaves; the parameter keeps both platforms
+  /// wired the same way. `reason` matches the native values.
+  void Function(String reason, Object? error, StackTrace? stack)? onVmCrash;
   late final _scheduler = PluginEventScheduler(
     (event, args) => _queueInvocation(event, args),
   );
@@ -251,6 +260,26 @@ class LuaPluginRuntime {
 
   Future<void> shutdown() async {
     close();
+  }
+
+  /// Reproduces a VM crash: the runtime is closed and the owner is told, which
+  /// is what an interpreter error escaping the VM looks like here.
+  void debugSimulateCrash([String reason = 'debug']) {
+    if (_closed) return;
+    _closed = true;
+    sessionRevision++;
+    AppLog.shared.event('lua.vm', 'crash', <String, Object?>{
+      'plugin': manifest.id,
+      'reason': reason,
+      'error': 'simulated VM crash',
+    });
+    final notify = onVmCrash;
+    if (notify == null) return;
+    unawaited(
+      Future<void>.microtask(
+        () => notify(reason, 'simulated VM crash', StackTrace.current),
+      ),
+    );
   }
 
   void close() {

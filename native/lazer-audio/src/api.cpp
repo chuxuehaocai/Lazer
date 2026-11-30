@@ -190,6 +190,13 @@ int32_t lazer_audio_stream_info(LazerAudioEngine engine, LazerAudioStreamInfo *o
     return LazerAudioOk;
 }
 
+int32_t lazer_audio_read_samples(LazerAudioEngine engine, float *out, int32_t capacity) {
+    if (engine == nullptr || out == nullptr || capacity <= 0) {
+        return LazerAudioErrorInvalidArgument;
+    }
+    return handle(engine)->readSamples(out, capacity);
+}
+
 const char *lazer_audio_last_error(LazerAudioEngine engine) {
     if (engine == nullptr) return "";
     return handle(engine)->lastError().c_str();

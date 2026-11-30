@@ -1,6 +1,7 @@
 import '../utils/media_requests.dart';
 import 'audio_operation_queue.dart';
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
@@ -85,6 +86,43 @@ abstract interface class StreamingBufferHealthAudioEngine {
   /// stopped. Returns false when there is nothing to restart (not a network
   /// source, or no cache entry behind the current source).
   bool restartStream();
+}
+
+/// Optional engine capability: the newest post-DSP mono PCM of what is playing.
+///
+/// The Apple Like Waves visualizer runs a 2048-sample FFT, so it is only as
+/// truthful as the samples it is handed. An engine that owns its decoder (the
+/// native `lazer-audio` session) can publish the block it just processed; an
+/// engine whose decoder lives inside the platform (`just_audio`, media_kit /
+/// `mpv`) has no tap at all and does not mix this in, which is what makes the
+/// visualizer fall back to its explicitly named synthetic shape.
+///
+/// The defaults below are the honest answer for "no PCM here": no samples, no
+/// rate. An engine that can publish overrides all three.
+///
+/// The read is bounded (at most one analysis window) and allocates nothing, so a
+/// frame loop may call it on the UI isolate: it is the same class of call as
+/// [AudioEngine.position], which already reads a native snapshot every frame.
+mixin AnalysisSampleSource {
+  /// Whether real PCM is available right now.
+  ///
+  /// False before a source is open, and false for a native session that runs
+  /// bit-perfect, DoP or native DSD: those hand the source bytes to the device
+  /// instead of the float DSP block the analysis tap sits behind.
+  bool get hasAnalysisSamples => false;
+
+  /// Clock rate of [readAnalysisSamples] in Hz, or 0 when it is unknown.
+  ///
+  /// The FFT's bin width is `rate / window`, so analysing a 44.1 kHz stream at
+  /// an assumed 48 kHz would put every band on the wrong frequency.
+  double get analysisSampleRate => 0;
+
+  /// Copies the newest mono samples into [out], oldest first.
+  ///
+  /// Writes at most `min(out.length, window)` values and returns that count; 0
+  /// means no samples are ready — not silence, which arrives as a full window of
+  /// zeros. [out] is caller-owned and reused, so a frame loop must not retain it.
+  int readAnalysisSamples(Float32List out) => 0;
 }
 
 /// Optional engine capability: a queue the platform keeps decoding across.

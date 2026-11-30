@@ -303,6 +303,20 @@ class LazerAudioApi {
         int Function(Pointer<Void>, Pointer<LazerAudioStreamInfo>)
       >('lazer_audio_stream_info');
 
+  /// Additive ABI 31 export: the newest post-DSP mono window per visualizer frame.
+  ///
+  /// Optional on purpose. An imported image built before this extension still
+  /// plays, and the visualizer then falls back to its synthetic shape instead of
+  /// reading a symbol that is not there.
+  late final int Function(Pointer<Void>, Pointer<Float>, int)? readSamples =
+      _optional<int Function(Pointer<Void>, Pointer<Float>, int)>(
+        () =>
+            _library.lookupFunction<
+              Int32 Function(Pointer<Void>, Pointer<Float>, Int32),
+              int Function(Pointer<Void>, Pointer<Float>, int)
+            >('lazer_audio_read_samples'),
+      );
+
   late final String Function(Pointer<Void>) lastError = () {
     final Pointer<Uint8> Function(Pointer<Void>) raw = _library
         .lookupFunction<

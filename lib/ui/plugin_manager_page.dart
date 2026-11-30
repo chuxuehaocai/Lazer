@@ -84,11 +84,24 @@ class _PluginManagerViewState extends State<PluginManagerView>
     }
   }
 
+  /// The notifiers this page follows, while it is the page on screen.
+  ///
+  /// The settings host keeps this page mounted while a subview (插件市场) covers
+  /// it, and mutes its tickers for exactly that time. Playback reports arrive
+  /// ten times a second; rebuilding a hidden page for each of them rebuilt its
+  /// command row and re-registered its capsule actions, and a page feeding
+  /// itself frames from behind another one is how the window stops answering.
+  /// Read [TickerMode] so the page comes back with current data.
+  Listenable _reports(BuildContext context) =>
+      TickerMode.valuesOf(context).enabled
+      ? Listenable.merge([manager, widget.state])
+      : Listenable.merge(const []);
+
   @override
   Widget build(BuildContext context) {
     final apple = AppleSemanticColors.of(context);
     return AnimatedBuilder(
-      animation: Listenable.merge([manager, widget.state]),
+      animation: _reports(context),
       builder: (context, _) => SettingsDetailScaffold(
         title: context.tr('插件管理'),
         actions: [

@@ -66,12 +66,13 @@ class AutoMixAudioEngine
     AutoMixTransitionPlanner planner = const AutoMixTransitionPlanner(),
     AudioPlayer Function()? playerFactory,
     this.fallbackNotice,
+    this.openTimeout = const Duration(seconds: 30),
   }) {
     _planner = planner;
     _enabled = enabled;
-    final factory = playerFactory ?? _defaultPlayer;
-    _primary = factory();
-    _secondary = factory();
+    _playerFactory = playerFactory ?? _defaultPlayer;
+    _primary = _playerFactory();
+    _secondary = _playerFactory();
     _active = _primary;
     _watch(_primary);
     _watch(_secondary);
@@ -83,10 +84,37 @@ class AutoMixAudioEngine
     androidApplyAudioAttributes: false,
   );
 
+  /// How long one platform open may take before the decoder counts as dead.
+  ///
+  /// `just_audio` + mpv reports a failed open (`Failed to open …`) as a
+  /// processing state of `idle` and then releases the platform player, while the
+  /// load future it already handed out is never completed. Awaiting that future
+  /// without a deadline parks the serialized lane for the rest of the session:
+  /// every later open, stop, seek and volume change queues behind it and the
+  /// player stops answering any control, with no error to show — which is the
+  /// "mpv 报错之后完全无法继续播放" report. The deadline turns that silence into a
+  /// failure the caller can retry, and the lane always drains.
+  final Duration openTimeout;
+
+  /// Upper bound on a transport call that can be parked by a dead decoder.
+  static const Duration _transportTimeout = Duration(seconds: 8);
+
+  late final AudioPlayer Function() _playerFactory;
+
+  /// Whether both decoders have to be replaced before the next open.
+  ///
+  /// A failed open can leave the platform player released by the plugin. Reusing
+  /// that instance is the second half of the same report ("nothing plays again
+  /// after the error"), so the next open builds fresh decoders instead.
+  bool _decodersStale = false;
+
+  /// The attributes the OS session asked for, replayed onto rebuilt decoders.
+  AndroidAudioAttributes? _androidAttributes;
+
   late AutoMixTransitionPlanner _planner;
   final String? fallbackNotice;
-  late final AudioPlayer _primary;
-  late final AudioPlayer _secondary;
+  late AudioPlayer _primary;
+  late AudioPlayer _secondary;
   late AudioPlayer _active;
   AudioPlayer? _incoming;
   final List<StreamSubscription<Object?>> _subscriptions =
@@ -178,14 +206,102 @@ class AutoMixAudioEngine
 
   Future<void> _load(AudioPlayer player, String url) async {
     final Uri uri = Uri.parse(url);
-    if (uri.scheme == 'file') {
-      await player.setFilePath(uri.toFilePath());
-    } else {
-      await player.setUrl(url, headers: MediaRequestRules.headers(url));
+    final Future<void> opening = uri.scheme == 'file'
+        ? player.setFilePath(uri.toFilePath())
+        : player.setUrl(url, headers: MediaRequestRules.headers(url));
+    try {
+      await opening.timeout(openTimeout);
+    } on TimeoutException {
+      // The platform never answered. Release what it still holds, remember that
+      // the decoders are unusable, and let the caller report the miss instead of
+      // handing a dead load to the rest of the session.
+      _decodersStale = true;
+      unawaited(_stopQuietly(player));
+      throw TimeoutException(
+        'the audio platform did not open $url in '
+        '${openTimeout.inSeconds}s',
+        openTimeout,
+      );
+    } catch (_) {
+      // A rejected source releases the platform player, and the instance that
+      // rejected it may be the one mpv closed. Rebuild before the next open.
+      _decodersStale = true;
+      rethrow;
+    }
+  }
+
+  /// Stops a decoder without letting a parked platform call own the lane.
+  Future<void> _stopQuietly(AudioPlayer player) async {
+    try {
+      await player.stop().timeout(_transportTimeout);
+    } on TimeoutException {
+      _decodersStale = true;
+    } catch (_) {
+      // A decoder that already failed has nothing left to release.
+    }
+  }
+
+  /// Pauses a decoder with the same deadline as a stop.
+  Future<void> _pauseQuietly(AudioPlayer player) async {
+    try {
+      await player.pause().timeout(_transportTimeout);
+    } on TimeoutException {
+      _decodersStale = true;
+    } catch (_) {
+      // Nothing to pause on a released stream.
+    }
+  }
+
+  /// Replaces both decoders with fresh platform players.
+  ///
+  /// Called on the serialized lane, before the next open, only when a failure
+  /// left at least one decoder unusable. Replaying the OS session attributes and
+  /// the listening gain keeps a rebuilt decoder indistinguishable from the
+  /// original for the caller.
+  Future<void> _rebuildDecoders() async {
+    if (_disposed || !_decodersStale) return;
+    _decodersStale = false;
+    final AudioPlayer previousPrimary = _primary;
+    final AudioPlayer previousSecondary = _secondary;
+    for (final StreamSubscription<Object?> subscription in _subscriptions) {
+      unawaited(subscription.cancel());
+    }
+    _subscriptions.clear();
+    _clock?.cancel();
+    _clock = null;
+    _incoming = null;
+    _transitioning = false;
+    _presentedIncoming = false;
+    _sourceLoaded = false;
+    _playing = false;
+    _activeCompleted = false;
+    _transitionLength = Duration.zero;
+    _primary = _playerFactory();
+    _secondary = _playerFactory();
+    _active = _primary;
+    _watch(_primary);
+    _watch(_secondary);
+    final AndroidAudioAttributes? attributes = _androidAttributes;
+    if (attributes != null) {
+      try {
+        await Future.wait(<Future<void>>[
+          _primary.setAndroidAudioAttributes(attributes),
+          _secondary.setAndroidAudioAttributes(attributes),
+        ]);
+      } catch (_) {
+        // The session attributes are best-effort; the source still opens.
+      }
+    }
+    for (final AudioPlayer player in <AudioPlayer>[
+      previousPrimary,
+      previousSecondary,
+    ]) {
+      unawaited(player.dispose().catchError((Object _) {}));
     }
   }
 
   Future<void> applyAudioAttributes(AndroidAudioAttributes attributes) async {
+    _androidAttributes = attributes;
     await Future.wait(<Future<void>>[
       _primary.setAndroidAudioAttributes(attributes),
       _secondary.setAndroidAudioAttributes(attributes),
@@ -253,6 +369,10 @@ class AutoMixAudioEngine
     _updateClock();
     return _serialize(
       () async {
+        if (_disposed) return id;
+        // A decoder left unusable by an earlier failure is replaced on the lane,
+        // so the open below starts from a platform player that still answers.
+        if (_decodersStale) await _rebuildDecoders();
         if (_disposed || generation != _generation) return id;
         _transitioning = false;
         _presentedIncoming = false;
@@ -261,7 +381,10 @@ class AutoMixAudioEngine
         _activeUrl = null;
         _queueBaseIndex = 0;
         _queueUrls = List<String>.of(urls);
-        await Future.wait(<Future<void>>[_primary.stop(), _secondary.stop()]);
+        await Future.wait(<Future<void>>[
+          _stopQuietly(_primary),
+          _stopQuietly(_secondary),
+        ]);
         if (_disposed || generation != _generation || urls.isEmpty) return id;
         _active = _primary;
         _currentIndex = startIndex.clamp(0, urls.length - 1).toInt();
@@ -287,7 +410,7 @@ class AutoMixAudioEngine
     if (_currentIndex + 1 >= _queueUrls.length) return false;
     final AudioPlayer target = _active == _primary ? _secondary : _primary;
     try {
-      await target.stop();
+      await _stopQuietly(target);
       // Mute before loading as well as before playing, so a reused decoder can
       // never briefly expose the previous track's gain.
       await target.setVolume(0);
@@ -349,7 +472,7 @@ class AutoMixAudioEngine
       final AudioPlayer? incoming = _incoming;
       _incoming = null;
       _updateClock();
-      if (incoming != null) await incoming.stop();
+      if (incoming != null) await _stopQuietly(incoming);
       if (_disposed || generation != _generation || queueId != _queueId) {
         return false;
       }
@@ -392,12 +515,16 @@ class AutoMixAudioEngine
               _incoming = null;
               _updateClock();
               await _active.setVolume(_volume);
-              await player.stop();
+              await _stopQuietly(player);
             }),
           );
         } else if (player == _active && _sourceLoaded) {
           _playing = false;
           _updateClock();
+          // A platform that refused to start has usually released the decoder
+          // behind it: replace it before the next open instead of reusing an
+          // instance that no longer answers.
+          _decodersStale = true;
           if (!_failures.isClosed) {
             _failures.add(
               AudioFailure('$error\n$stack', AudioFailureKind.unknown),
@@ -452,7 +579,10 @@ class AutoMixAudioEngine
     ++_playGeneration;
     _playing = false;
     _updateClock();
-    await Future.wait(<Future<void>>[_primary.pause(), _secondary.pause()]);
+    await Future.wait(<Future<void>>[
+      _pauseQuietly(_primary),
+      _pauseQuietly(_secondary),
+    ]);
   }
 
   Future<void> _resetOverlap() async {
@@ -467,7 +597,7 @@ class AutoMixAudioEngine
     if (_sourceLoaded) await _active.setVolume(_volume);
     final AudioPlayer? incoming = _incoming;
     if (wasTransitioning && incoming != null) {
-      await incoming.pause();
+      await _pauseQuietly(incoming);
       await incoming.seek(Duration.zero);
       await incoming.setVolume(0);
     }
@@ -556,7 +686,10 @@ class AutoMixAudioEngine
     _updateClock();
     return _serialize(
       () async {
-        await Future.wait(<Future<void>>[_primary.stop(), _secondary.stop()]);
+        await Future.wait(<Future<void>>[
+          _stopQuietly(_primary),
+          _stopQuietly(_secondary),
+        ]);
       },
       key: 'source',
       onSuperseded: () {},
@@ -734,7 +867,7 @@ class AutoMixAudioEngine
       _queueBaseIndex += _currentIndex;
       _currentIndex = 0;
     }
-    await outgoing.stop();
+    await _stopQuietly(outgoing);
     if (_currentIndex + 1 < _queueUrls.length) await _prepareNext(generation);
   }
 

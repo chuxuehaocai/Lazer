@@ -52,6 +52,7 @@ export 'lazer_stream_info.dart';
 /// [create] returns null when this host has no usable engine binary, in which
 /// case the app keeps `just_audio`; see `engine_factory.dart`.
 class NativeAudioEngine
+    with AnalysisSampleSource
     implements
         AudioEngine,
         BufferedAudioEngine,
@@ -573,6 +574,76 @@ class NativeAudioEngine
       return null;
     }
     return LazerEngineMetrics.fromNative(snapshot.ref);
+  }
+
+  /// Whether this engine can hand out real PCM for the visualizer.
+  ///
+  /// Two independent conditions: the running library must export the additive
+  /// `lazer_audio_read_samples` entry point (an older imported image does not,
+  /// and the loader accepts it for playback), and a source must be open — the
+  /// engine resets its analysis ring on every open, so a closed session has
+  /// nothing to report.
+  @override
+  bool get hasAnalysisSamples => _sourceLoaded && _api.readSamples != null;
+
+  /// Rate of the analysis window.
+  ///
+  /// `Engine::accept()` runs the DSP chain on blocks the source pump already
+  /// brought to the device clock ("float32 at the device clock"), so the
+  /// published samples are at the negotiated *output* rate. The source rate is
+  /// only used as a fallback for a format that has not initialized yet, because
+  /// assuming 48 kHz would skew every band of a 44.1 kHz stream.
+  @override
+  double get analysisSampleRate {
+    if (!_sourceLoaded) return 0;
+    final LazerStreamInfo? info = _streamInfo ?? readStreamInfo();
+    if (info == null) return 0;
+    if (info.outputSampleRate > 0) return info.outputSampleRate.toDouble();
+    if (info.sourceSampleRate > 0) return info.sourceSampleRate.toDouble();
+    return 0;
+  }
+
+  /// Window size of the engine's analysis ring (`kAnalysisSampleCapacity`).
+  static const int analysisWindowSize = 2048;
+
+  /// Reused destination for the engine copy; allocating per frame would hand the
+  /// frame loop a fresh buffer 60 times a second.
+  Pointer<Float>? _analysisBuffer;
+
+  /// Copies the newest post-DSP mono samples into [out], oldest first.
+  ///
+  /// Synchronous on purpose. The engine call is a bounded copy under a short
+  /// lock — the pump thread takes the same lock once per decode block, not the
+  /// render thread — so it is the same class of work as the `snapshot` call
+  /// [position] already makes every frame. A worker round trip would cost a
+  /// message per frame and return an untyped list, which is exactly the object
+  /// churn the visualizer must avoid.
+  @override
+  int readAnalysisSamples(Float32List out) {
+    final int Function(Pointer<Void>, Pointer<Float>, int)? read =
+        _api.readSamples;
+    if (read == null || out.isEmpty) return 0;
+    final int? address = _engineAddressOrNull;
+    if (address == null) return 0;
+    final int capacity = out.length < analysisWindowSize
+        ? out.length
+        : analysisWindowSize;
+    final Pointer<Float> buffer = _analysisBuffer ??= calloc<Float>(
+      analysisWindowSize,
+    );
+    final int count = read(
+      Pointer<Void>.fromAddress(address),
+      buffer,
+      capacity,
+    );
+    if (count <= 0) return 0;
+    final int limit = count < capacity ? count : capacity;
+    // The native copy has returned, so the view only has to survive this loop.
+    final Float32List samples = buffer.asTypedList(limit);
+    for (int index = 0; index < limit; index++) {
+      out[index] = samples[index];
+    }
+    return limit;
   }
 
   @override
@@ -1220,6 +1291,8 @@ class NativeAudioEngine
     _logBuffer = null;
     if (_snapshotBuffer != null) calloc.free(_snapshotBuffer!);
     _snapshotBuffer = null;
+    if (_analysisBuffer != null) calloc.free(_analysisBuffer!);
+    _analysisBuffer = null;
     if (_streamInfoBuffer != null) calloc.free(_streamInfoBuffer!);
     _streamInfoBuffer = null;
     await _completed.close();

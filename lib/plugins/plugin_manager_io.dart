@@ -15,6 +15,7 @@ import '../gateway/music_gateway.dart';
 import '../utils/media_requests.dart';
 import '../utils/system_http.dart';
 import '../diagnostics/app_log.dart';
+import '../diagnostics/lua_vm_restart.dart';
 import '../theme/lazer_theme.dart';
 import '../state/ui_preferences.dart';
 import '../ui/layout_system.dart';
@@ -113,6 +114,90 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
 
   bool busy = false;
   Future<Object?> Function(Map<String, dynamic> spec)? onPlayerControl;
+
+  /// Consecutive automatic VM restarts a crashed plugin gets.
+  ///
+  /// The VM cannot restart itself: starting it is what registers its gateways,
+  /// settings, pages and theme, so only [_start] can bring one back. Two
+  /// failures in a row mean the plugin cannot start again in this session and
+  /// the user is asked to reopen the app; any success resets the count.
+  static const int maximumVmRestartAttempts =
+      LuaVmRestartBudget.defaultMaximumAttempts;
+
+  /// Pause before a second restart attempt, exposed so tests can widen the
+  /// window in which a user action has to win.
+  Duration vmRestartDelay = const Duration(milliseconds: 400);
+
+  /// Consecutive failed restarts per plugin id.
+  final Map<String, int> _restartFailures = <String, int>{};
+
+  /// Bumped by every user action on a plugin; an in-flight restart that sees a
+  /// newer value stops instead of overwriting what the user just did.
+  final Map<String, int> _restartRevision = <String, int>{};
+
+  /// Plugin ids with a recovery running, so one crash cannot start two.
+  final Set<String> _restarting = <String>{};
+
+  /// Completes when the recovery for a plugin stops touching it, so a user
+  /// action can wait for a half-finished restart instead of racing it.
+  final Map<String, Completer<void>> _recoveryIdle =
+      <String, Completer<void>>{};
+
+  /// Serializes the operations that stop, start or delete a VM — one restart
+  /// and one user action must never spawn two workers for the same plugin.
+  Future<void> _mutation = Future<void>.value();
+
+  /// The plugin whose restart budget ran out, waiting for the app shell to
+  /// tell the user exactly once. Taken by [acknowledgeRestartFailure].
+  String? _restartNotice;
+
+  /// The plugin whose automatic restart budget ran out, or null.
+  String? get restartFailureNotice => _restartNotice;
+
+  /// Reads and clears the pending notice, so the dialog opens only once per
+  /// failure streak instead of once per failed operation.
+  String? acknowledgeRestartFailure() {
+    final String? id = _restartNotice;
+    _restartNotice = null;
+    return id;
+  }
+
+  /// Consecutive failed automatic restarts for [id]; zero for a healthy plugin.
+  int restartFailuresFor(String id) => _restartFailures[id] ?? 0;
+
+  /// Invalidates any restart in flight for [id].
+  void _invalidateRestart(String id) {
+    _restartRevision[id] = (_restartRevision[id] ?? 0) + 1;
+  }
+
+  /// Runs [action] after every queued mutation of a plugin VM has finished.
+  Future<T> _serialize<T>(Future<T> Function() action) {
+    final Completer<T> result = Completer<T>();
+    _mutation = _mutation.then((_) async {
+      try {
+        result.complete(await action());
+      } catch (error, stack) {
+        result.completeError(error, stack);
+      }
+    });
+    return result.future;
+  }
+
+  /// Whether [plugin] may still be rebuilt by the recovery identified by
+  /// [revision]: it is enabled, installed, and the user has not touched it.
+  bool _isRestartCandidate(InstalledPlugin plugin, int revision) =>
+      !_disposed &&
+      plugin.enabled &&
+      _plugins.contains(plugin) &&
+      (_restartRevision[plugin.manifest.id] ?? 0) == revision;
+
+  /// Waits for the recovery of [id] to release the plugin.
+  ///
+  /// A user action calls this after invalidating the restart: the attempt then
+  /// abandons its own VM and only afterwards does the action stop, start or
+  /// delete one — never two workers for the same plugin at once.
+  Future<void> _awaitRecovery(String id) =>
+      _recoveryIdle[id]?.future ?? Future<void>.value();
 
   /// Applies a plugin's `appearance` palette request; AppState injects this
   /// because it owns the accent the settings page also edits.
@@ -633,6 +718,11 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
           }
           return apply(spec);
         },
+        // The worker is gone and cannot answer again. Rebuilding it is this
+        // manager's job: only `_start` restores the gateways, settings, pages
+        // and theme the app holds references to.
+        onVmCrash: (reason, error, stack) =>
+            _onVmCrash(plugin, runtime, reason, error, stack),
       );
       plugin.runtime = runtime;
       await runtime.start();
@@ -727,14 +817,205 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     }
   }
 
+  /// Starts the recovery for a plugin whose VM died on its own.
+  ///
+  /// The runtime only reports; the re-registration of gateways, settings,
+  /// pages and theme lives here, so the restart goes through [_start] exactly
+  /// like enabling a plugin does.
+  void _onVmCrash(
+    InstalledPlugin plugin,
+    LuaPluginRuntime crashed,
+    String reason,
+    Object? error,
+    StackTrace? stack,
+  ) {
+    final String id = plugin.manifest.id;
+    if (_disposed ||
+        !plugin.enabled ||
+        !_plugins.contains(plugin) ||
+        !identical(plugin.runtime, crashed)) {
+      return;
+    }
+    // A crash while the replacement is starting is reported by that start
+    // failing; it must not queue a second recovery on top of the first.
+    if (!_restarting.add(id)) return;
+    _recoveryIdle[id] = Completer<void>();
+    AppLog.shared.event('lua.vm', 'recovery-started', <String, Object?>{
+      'plugin': id,
+      'reason': reason,
+      'attempt': restartFailuresFor(id) + 1,
+      if (error != null) 'error': '$error',
+      if (stack != null) 'stack': '$stack',
+    });
+    _notify();
+    unawaited(_recoverAfterCrash(plugin, reason));
+  }
+
+  /// Rebuilds a crashed plugin at most [maximumVmRestartAttempts] times.
+  ///
+  /// The platform is only *re-synchronized* afterwards, never suspended: a
+  /// crashed VM still owns the user's account, queue and selection, so running
+  /// the `beforeChange` path here would retire them and drop playback back to
+  /// local music for the length of a restart. `afterChange` is enough — it
+  /// swaps the gateway object the registry holds for the one the new VM
+  /// registers, and prunes a connection the manager no longer provides after a
+  /// give-up. Only a user action (enable, permission change, uninstall,
+  /// reinstall) still pays the full `beforeChange` cost.
+  ///
+  /// Nothing here fights the user: a disable, uninstall, reinstall or
+  /// permission change bumps the revision and every later step simply stops.
+  Future<void> _recoverAfterCrash(InstalledPlugin plugin, String reason) async {
+    final String id = plugin.manifest.id;
+    final int revision = (_restartRevision[id] ?? 0) + 1;
+    _restartRevision[id] = revision;
+    bool rebindPlatform = false;
+    void log(String event, [Map<String, Object?> fields = const {}]) =>
+        AppLog.shared.event('lua.vm', event, <String, Object?>{
+          'plugin': id,
+          'reason': reason,
+          ...fields,
+        });
+    try {
+      if (!_isRestartCandidate(plugin, revision)) return;
+      rebindPlatform = true;
+      final budget = LuaVmRestartBudget(
+        maximumAttempts: maximumVmRestartAttempts,
+        retryDelay: vmRestartDelay,
+        attempt: () => _restartAttempt(plugin, revision, reason),
+        onGiveUp: () {
+          plugin.error = '插件自动重启失败，请关闭应用后重新打开。';
+          // One notice per failure streak; the shell takes it exactly once.
+          _restartNotice ??= id;
+          log('restart-exhausted', <String, Object?>{
+            'attempts': restartFailuresFor(id),
+          });
+          _notify();
+        },
+      );
+      final bool restored = await budget.recover();
+      log(restored ? 'restart-succeeded' : 'restart-gave-up', <String, Object?>{
+        'attempts': restartFailuresFor(id),
+      });
+    } finally {
+      if (rebindPlatform) {
+        try {
+          await afterChange?.call();
+        } catch (error, stack) {
+          log('recovery-platform-failed', <String, Object?>{
+            'stage': 'after',
+            'error': '$error',
+            'stack': '$stack',
+          });
+        }
+      }
+      _restarting.remove(id);
+      final Completer<void>? idle = _recoveryIdle.remove(id);
+      if (idle != null && !idle.isCompleted) idle.complete();
+      _notify();
+    }
+  }
+
+  /// One rebuild of a crashed plugin from its installed sources.
+  ///
+  /// Returns true when the plugin answers again, false when this attempt
+  /// failed, and null when the user changed the plugin first — an abandoned
+  /// attempt is not a failure and never spends the restart budget.
+  Future<bool?> _restartAttempt(
+    InstalledPlugin plugin,
+    int revision,
+    String reason,
+  ) {
+    final String id = plugin.manifest.id;
+    return _serialize<bool?>(() async {
+      if (!_isRestartCandidate(plugin, revision)) return null;
+      final int attempt = restartFailuresFor(id) + 1;
+      final Stopwatch clock = Stopwatch()..start();
+      final LuaPluginRuntime? dead = plugin.runtime;
+      // The dead VM is replaced wholesale: its isolate, sockets and timers go
+      // with it, and `_start` rebuilds every registration on the new one.
+      plugin.runtime = null;
+      plugin.gateways.clear();
+      plugin.theme = null;
+      plugin.layout = null;
+      MediaRequestRules.remove(id);
+      await dead?.shutdown();
+      if (!_isRestartCandidate(plugin, revision)) {
+        plugin.error = null;
+        return null;
+      }
+      AppLog.shared.event('lua.vm', 'restart-attempt', <String, Object?>{
+        'plugin': id,
+        'attempt': attempt,
+        'reason': reason,
+      });
+      await _start(plugin);
+      final LuaPluginRuntime? created = plugin.runtime;
+      final bool restored = created != null && plugin.error == null;
+      AppLog.shared.event(
+        'lua.vm',
+        restored ? 'restart-ok' : 'restart-failed',
+        <String, Object?>{
+          'plugin': id,
+          'attempt': attempt,
+          'elapsed_ms': clock.elapsedMilliseconds,
+          if (plugin.error != null && !restored) 'error': plugin.error,
+        },
+      );
+      if (!_isRestartCandidate(plugin, revision)) {
+        // The user disabled, removed or replaced the plugin while this restart
+        // was starting. Release only the VM this attempt created: whatever the
+        // user started afterwards is not ours to stop.
+        if (created != null && identical(plugin.runtime, created)) {
+          plugin.runtime = null;
+          plugin.gateways.clear();
+          plugin.theme = null;
+          plugin.layout = null;
+          await created.shutdown();
+        }
+        return null;
+      }
+      if (restored) {
+        _restartFailures[id] = 0;
+      } else {
+        _restartFailures[id] = attempt;
+      }
+      _notify();
+      return restored;
+    });
+  }
+
+  /// Installs (or replaces) a plugin from a ZIP.
+  ///
+  /// A restart of the same plugin is invalidated before the swap, so a crash
+  /// recovery can never leave a worker running for the version this call
+  /// replaces.
   Future<InstalledPlugin> importZip(
     Uint8List bytes, {
     String? expectedId,
     String? expectedVersion,
-  }) async {
-    if (busy) throw const PluginException('正在处理插件，请稍候。');
+  }) {
+    if (busy) {
+      return Future<InstalledPlugin>.error(
+        const PluginException('正在处理插件，请稍候。'),
+      );
+    }
     busy = true;
     _notify();
+    return _installPackage(
+      bytes,
+      expectedId: expectedId,
+      expectedVersion: expectedVersion,
+    ).whenComplete(() {
+      busy = false;
+      _notify();
+    });
+  }
+
+  Future<InstalledPlugin> _installPackage(
+    Uint8List bytes, {
+    String? expectedId,
+    String? expectedVersion,
+  }) async {
     Directory? staging;
     try {
       await restore();
@@ -748,6 +1029,12 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
           expectedVersion != null && manifest.version != expectedVersion) {
         throw const FormatException('插件包与市场信息不一致，请刷新插件源后重试。');
       }
+      // A replacement install owns this plugin from here on.
+      _invalidateRestart(manifest.id);
+      _restartFailures.remove(manifest.id);
+      // Let a restart that is already rebuilding the previous version finish
+      // before its files are swapped out from under it.
+      await _awaitRecovery(manifest.id);
       final base = (await root).absolute;
       staging = await Directory(
         p.join(base.path, '.staging-${DateTime.now().microsecondsSinceEpoch}'),
@@ -857,18 +1144,21 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       if (staging != null && await staging.exists()) {
         await staging.delete(recursive: true);
       }
-      busy = false;
-      _notify();
     }
   }
 
   Future<void> setEnabled(String id, bool enabled) async {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
+    // The user owns this plugin now: stop a restart of the crashed VM and give
+    // it a fresh restart budget for the next crash.
+    _invalidateRestart(id);
+    _restartFailures.remove(id);
     busy = true;
     _notify();
     _beginNotificationBatch();
     try {
+      await _awaitRecovery(id);
       plugin.dataAccess.suspend();
       await beforeChange?.call(id);
       MediaRequestRules.remove(plugin.manifest.id);
@@ -896,9 +1186,14 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
     if (plugin.websocketGranted == granted) return;
+    // A user action owns the plugin: no restart may overwrite it, and any VM
+    // this call starts begins with a full restart budget.
+    _invalidateRestart(id);
+    _restartFailures.remove(id);
     busy = true;
     _notify();
     try {
+      await _awaitRecovery(id);
       plugin.dataAccess.suspend();
       await beforeChange?.call(id);
       await plugin.runtime?.shutdown();
@@ -923,9 +1218,14 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
     if (plugin.websocketServerGranted == granted) return;
+    // A user action owns the plugin: no restart may overwrite it, and any VM
+    // this call starts begins with a full restart budget.
+    _invalidateRestart(id);
+    _restartFailures.remove(id);
     busy = true;
     _notify();
     try {
+      await _awaitRecovery(id);
       plugin.dataAccess.suspend();
       await beforeChange?.call(id);
       await plugin.runtime?.shutdown();
@@ -952,9 +1252,14 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
     if (plugin.networkGranted == granted) return;
+    // A user action owns the plugin: no restart may overwrite it, and any VM
+    // this call starts begins with a full restart budget.
+    _invalidateRestart(id);
+    _restartFailures.remove(id);
     busy = true;
     _notify();
     try {
+      await _awaitRecovery(id);
       plugin.dataAccess.suspend();
       await beforeChange?.call(id);
       await plugin.runtime?.shutdown();
@@ -979,9 +1284,14 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
     if (plugin.filesystemGranted == granted) return;
+    // A user action owns the plugin: no restart may overwrite it, and any VM
+    // this call starts begins with a full restart budget.
+    _invalidateRestart(id);
+    _restartFailures.remove(id);
     busy = true;
     _notify();
     try {
+      await _awaitRecovery(id);
       plugin.dataAccess.suspend();
       await beforeChange?.call(id);
       await plugin.runtime?.shutdown();
@@ -1006,9 +1316,14 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
     if (plugin.socketGranted == granted) return;
+    // A user action owns the plugin: no restart may overwrite it, and any VM
+    // this call starts begins with a full restart budget.
+    _invalidateRestart(id);
+    _restartFailures.remove(id);
     busy = true;
     _notify();
     try {
+      await _awaitRecovery(id);
       plugin.dataAccess.suspend();
       await beforeChange?.call(id);
       await plugin.runtime?.shutdown();
@@ -1033,9 +1348,14 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
     if (plugin.socketServerGranted == granted) return;
+    // A user action owns the plugin: no restart may overwrite it, and any VM
+    // this call starts begins with a full restart budget.
+    _invalidateRestart(id);
+    _restartFailures.remove(id);
     busy = true;
     _notify();
     try {
+      await _awaitRecovery(id);
       plugin.dataAccess.suspend();
       await beforeChange?.call(id);
       await plugin.runtime?.shutdown();
@@ -1061,9 +1381,14 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   Future<void> uninstall(String id) async {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
+    // A user action owns the plugin: no restart may overwrite it, and any VM
+    // this call starts begins with a full restart budget.
+    _invalidateRestart(id);
+    _restartFailures.remove(id);
     busy = true;
     _notify();
     try {
+      await _awaitRecovery(id);
       plugin.dataAccess.suspend();
       await beforeChange?.call(id);
       MediaRequestRules.remove(plugin.manifest.id);
@@ -1135,6 +1460,13 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    // A recovery still awaiting a start must not rebuild a VM after shutdown.
+    _restartRevision.clear();
+    _restarting.clear();
+    for (final idle in _recoveryIdle.values) {
+      if (!idle.isCompleted) idle.complete();
+    }
+    _recoveryIdle.clear();
     for (final plugin in _plugins) {
       MediaRequestRules.remove(plugin.manifest.id);
       plugin.dataAccess.suspend();

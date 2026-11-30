@@ -16,6 +16,10 @@ class _MusicPlatformState {
   // session's set.
   final Map<String, int> _likeSessions = <String, int>{};
   String? _lastSessionKey;
+  // Connections this state adopted from [PluginManager.gateways]. Ownership is
+  // recorded at adoption so pruning can never remove a connection the app
+  // registered itself — local music, or a gateway a launcher injected.
+  final Set<String> _pluginConnectionKeys = <String>{};
   Set<String> get liked => likesFor(state.catalog.activeGateway);
   Set<String> likesFor(MusicGateway gateway) =>
       _likesByAccount.putIfAbsent(gateway.cacheNamespace, () => <String>{});
@@ -323,6 +327,59 @@ class _MusicPlatformState {
     }
   }
 
+  /// Takes one connection out of the catalogue and erases everything it cached.
+  ///
+  /// A plugin the manager stopped providing must not keep a seat in the source
+  /// list. Its session, hearts, cached home/detail pages and play record belong
+  /// to an account that no longer answers, and the queue entries it owned belong
+  /// to a source that can no longer resolve them — leaving any of it behind is
+  /// what made a disabled plugin's music play next to local music.
+  ///
+  /// Playback is cleaned through [removeConnectionPlayback], which re-evaluates
+  /// the latest queue after a superseded reset; that is what keeps a song the
+  /// listener picked during the wait. Everything else has no such race: the
+  /// generation rotation in [forgetAccount] already retires the cached pages,
+  /// and the registry removal happens last so the cached home of a session that
+  /// is going away is dropped while [MusicGateway.cacheNamespace] still says
+  /// which one it was.
+  Future<void> _retireGateway(MusicGateway gateway) async {
+    final registry = state.catalog.connections;
+    final key = GatewayRegistry.keyOf(gateway);
+    _pluginConnectionKeys.remove(key);
+    _sessions.remove(key);
+    forgetAccount(gateway);
+    if (_lastSessionKey == key) _lastSessionKey = _sessions.keys.lastOrNull;
+    try {
+      await removeConnectionPlayback(gateway);
+    } catch (_) {
+      // A provider that is already gone cannot strand the connection: the
+      // source still has to leave the registry and the selection.
+    }
+    registry.remove(key, close: false);
+  }
+
+  /// Retires [gateways] and keeps one selectable source visible afterwards.
+  Future<void> _retireGateways(List<MusicGateway> gateways) async {
+    if (gateways.isEmpty) return;
+    final registry = state.catalog.connections;
+    final wasActive = gateways.any(
+      (gateway) => identical(gateway, registry.active),
+    );
+    cancelPending();
+    for (final gateway in gateways) {
+      await _retireGateway(gateway);
+    }
+    // Nothing is left pointing at the retired source. Landing on the registry's
+    // current connection also drops the home feed and the derived page state of
+    // a session that ended, instead of leaving a ghost selection behind.
+    if (wasActive) {
+      final active = registry.active;
+      if (active != null) _activate(GatewayRegistry.keyOf(active));
+    }
+    await _save();
+    if (!state._presentationDisposed) state.notifyListeners();
+  }
+
   Future<void> beforePluginChange(String pluginId) async {
     final registry = state.catalog.connections;
     final owned = registry.connections
@@ -331,38 +388,10 @@ class _MusicPlatformState {
               gateway is LuaMusicGateway && gateway.pluginId == pluginId,
         )
         .toList();
-    final wasActive = owned.contains(registry.active);
-    final keys = owned.map(GatewayRegistry.keyOf).toSet();
-    final ownsPlayback = state._queue.any((track) {
-      final id = MusicId.tryParse(track.id);
-      return id != null &&
-          keys.contains(
-            '${Uri.encodeComponent(id.provider)}:${Uri.encodeComponent(id.connection)}',
-          );
-    });
     cancelPending();
-    for (final gateway in owned) {
-      final key = GatewayRegistry.keyOf(gateway);
-      _sessions.remove(key);
-      // The code that answers for this account is about to be replaced by the
-      // installed/updated plugin. Retire what it cached, otherwise the library
-      // and the recommendations keep replaying the previous build's snapshots
-      // until the app restarts.
-      forgetAccount(gateway);
-      if (_lastSessionKey == key) _lastSessionKey = null;
-    }
-    if (ownsPlayback) {
-      for (final gateway in owned) {
-        await removeConnectionPlayback(gateway);
-      }
-    }
-    for (final gateway in owned) {
-      registry.remove(GatewayRegistry.keyOf(gateway), close: false);
-    }
-    if ((wasActive || state.catalog.activeGateway is LocalMusicGateway) &&
-        registry.active != null) {
-      _activate(GatewayRegistry.keyOf(registry.active!));
-    }
+    // The VM that answers for these connections is about to be replaced, so the
+    // account snapshot, the cached pages and any playback it owned go first.
+    await _retireGateways(owned);
   }
 
   Future<void> synchronizePlugins({bool refresh = true}) async {
@@ -370,20 +399,41 @@ class _MusicPlatformState {
     final registry = state.catalog.connections;
     final activeKey = state.activeConnectionKey;
     final fresh = <MusicGateway>[];
+    final provided = <String>{};
     for (final gateway in state.pluginManager.gateways) {
+      final String key = GatewayRegistry.keyOf(gateway);
+      provided.add(key);
       final previous = registry.connections
-          .where(
-            (value) =>
-                GatewayRegistry.keyOf(value) == GatewayRegistry.keyOf(gateway),
-          )
+          .where((value) => GatewayRegistry.keyOf(value) == key)
           .firstOrNull;
+      _pluginConnectionKeys.add(key);
       if (identical(previous, gateway)) continue;
       if (previous != null) {
-        registry.remove(GatewayRegistry.keyOf(previous), close: false);
+        registry.remove(key, close: false);
       }
       registry.add(gateway);
       fresh.add(gateway);
     }
+    // This used to only ever add. A connection the manager no longer provides —
+    // a disabled, restarted or uninstalled plugin — stayed registered forever, so
+    // the player kept both the plugin's catalogue and local music in one list.
+    final retired = <MusicGateway>[
+      for (final gateway in registry.connections)
+        if (_pluginConnectionKeys.contains(GatewayRegistry.keyOf(gateway)) &&
+            !provided.contains(GatewayRegistry.keyOf(gateway)))
+          gateway,
+    ];
+    // Keys whose connection is already gone are dropped as well, so a plugin that
+    // is re-enabled later is adopted as a fresh source instead of a remembered one.
+    _pluginConnectionKeys.removeWhere(
+      (key) =>
+          !provided.contains(key) &&
+          !registry.connections.any(
+            (gateway) => GatewayRegistry.keyOf(gateway) == key,
+          ),
+    );
+    await _retireGateways(retired);
+    if (state._presentationDisposed) return;
     await Future.wait([
       for (final gateway in fresh)
         () async {

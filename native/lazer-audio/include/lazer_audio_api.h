@@ -496,6 +496,27 @@ LAZER_AUDIO_API int32_t LAZER_AUDIO_CALL lazer_audio_snapshot(
 LAZER_AUDIO_API int32_t LAZER_AUDIO_CALL lazer_audio_stream_info(
     LazerAudioEngine engine, LazerAudioStreamInfo *out);
 
+/* Copies the most recent post-DSP mono PCM samples into [out]. The returned
+ * count is bounded by [capacity], and zero means no analysis samples are ready.
+ * This additive export does not alter the ABI struct layout.
+ *
+ * Contract, so a visualizer cannot misinterpret them:
+ *   * the samples are the float block the DSP chain (volume, EQ, crossfeed,
+ *     limiter) produced on the pump thread, mixed down to one channel;
+ *   * they run at the output session's sample rate, i.e. the clock reported as
+ *     `outputSampleRate` by lazer_audio_stream_info — the bin width of any FFT
+ *     over them depends on that rate, never on the source rate;
+ *   * they are ordered oldest first, and `count` is the fill level of a ring
+ *     that holds at most 2048 samples, so a short window right after a source
+ *     opens is normal;
+ *   * `0` is "nothing published": no source is open, or the engine is bypassing
+ *     the float chain for bit-perfect, DoP or native DSD output. It is not
+ *     silence, which arrives as a full window of zeros;
+ *   * the call copies under a lock the pump thread takes once per decode block,
+ *     so it is safe to poll from a UI frame loop. */
+LAZER_AUDIO_API int32_t LAZER_AUDIO_CALL lazer_audio_read_samples(
+    LazerAudioEngine engine, float *out, int32_t capacity);
+
 /* Human-readable text for the last failure, safe to show after a Failed event. */
 LAZER_AUDIO_API const char *LAZER_AUDIO_CALL lazer_audio_last_error(LazerAudioEngine engine);
 

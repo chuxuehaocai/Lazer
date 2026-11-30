@@ -31,6 +31,8 @@ import 'diagnostics/frame_stats.dart';
 import 'diagnostics/app_log.dart';
 import 'diagnostics/console_window.dart';
 import 'diagnostics/crash_dump.dart';
+import 'diagnostics/exception_policy.dart';
+import 'diagnostics/exception_dialog.dart';
 import 'ui/shell.dart';
 import 'theme/apple_design.dart';
 import 'theme/adaptive_app_theme.dart';
@@ -117,6 +119,11 @@ Future<void> main(List<String> args) async {
             phase: 'flutter_error',
           ),
         );
+        _reportUncaughtError(
+          details.exception,
+          details.stack ?? StackTrace.current,
+          'flutter_error',
+        );
         previousFlutterError?.call(details);
       };
       final dispatcher = WidgetsBinding.instance.platformDispatcher;
@@ -131,6 +138,7 @@ Future<void> main(List<String> args) async {
             phase: 'platform_error',
           ),
         );
+        _reportUncaughtError(error, stack, 'platform_error');
         return previousPlatformError?.call(error, stack) ?? false;
       };
       if (isConsoleWindow(args)) {
@@ -191,6 +199,10 @@ Future<void> main(List<String> args) async {
         final watchFuture = detectWatch();
         final prefs = await prefsFuture;
         await AppStorage.shared.initialize(prefs);
+        // Off by default; the developer option in the Lua console turns the
+        // uncaught-error dialog on and persists the choice with the rest of the
+        // settings. Logging and the crash dump never depend on it.
+        await ExceptionPolicy.shared.load(prefs);
         SystemHttpProxy.initFromPreferences(prefs);
         WebEgressPreferences.shared.initFromPreferences(prefs);
         LazerAudioLoader.importedLibraryPath = prefs.getString(
@@ -308,6 +320,7 @@ Future<void> main(List<String> args) async {
       unawaited(
         writeCrashDump(_activeAppState, error, stack, phase: 'uncaught'),
       );
+      _reportUncaughtError(error, stack, 'uncaught');
     },
     zoneSpecification: ZoneSpecification(
       print: (Zone self, ZoneDelegate parent, Zone zone, String line) {
@@ -320,6 +333,22 @@ Future<void> main(List<String> args) async {
 }
 
 AppState? _activeAppState;
+
+/// Presents the uncaught-error dialog, owned by the running app shell.
+///
+/// Null before [runApp] and after teardown, which is exactly when no dialog can
+/// be shown; the error has been logged and dumped by then either way.
+UncaughtErrorPresenter? _activeErrorPresenter;
+
+/// Every uncaught error ends here once it is logged and dumped.
+///
+/// The dialog is the only user-visible part of that policy, and it is off
+/// unless the developer option turned it on.
+void _reportUncaughtError(Object error, StackTrace stack, String phase) {
+  final UncaughtErrorPresenter? presenter = _activeErrorPresenter;
+  if (presenter == null) return;
+  unawaited(presenter.show(error, stack, phase: phase));
+}
 
 Future<bool> _runLyricsOverlay(List<String> args) async {
   if (args.length < 3 || args.first != 'multi_window') return false;
@@ -419,6 +448,7 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
     debugLabel: 'lazer-root-navigator',
   );
   Future<void> _pluginPermissionQueue = Future<void>.value();
+  bool _restartDialogOpen = false;
 
   _RootUiSignature get _rootUiSignature => (
     _state.accentSeed,
@@ -449,7 +479,9 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
   void initState() {
     super.initState();
     _rootUi = _rootUiSignature;
+    _activeErrorPresenter = UncaughtErrorPresenter(_navigatorKey);
     _state.pluginManager.onPermissionRequest = _requestPluginPermission;
+    _state.pluginManager.addListener(_onPluginManagerChanged);
     _state.addListener(_onRootUiChanged);
     _playbackLifecycle = AppLifecycleListener(
       onResume: _state.synchronizePlaybackAfterResume,
@@ -478,6 +510,54 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
     _remote = LanRemoteController(_state);
     unawaited(_remote.initialize());
     unawaited(AppSystemTray.instance.initialize(_state));
+  }
+
+  /// Tells the user once when a plugin exhausted its automatic VM restarts.
+  ///
+  /// The manager exposes the notice instead of showing UI itself: the shell
+  /// owns the navigator, and taking it here means a plugin that keeps failing
+  /// after the dialog opened cannot queue a second one behind it.
+  void _onPluginManagerChanged() {
+    if (!mounted || _restartDialogOpen) return;
+    final String? id = _state.pluginManager.acknowledgeRestartFailure();
+    if (id == null) return;
+    final String name =
+        _state.pluginManager.plugins
+            .where((plugin) => plugin.manifest.id == id)
+            .map((plugin) => plugin.manifest.name)
+            .firstOrNull ??
+        id;
+    unawaited(_showRestartFailureDialog(name));
+  }
+
+  Future<void> _showRestartFailureDialog(String name) async {
+    _restartDialogOpen = true;
+    try {
+      final BuildContext? context = _navigatorKey.currentContext;
+      if (!mounted || context == null || !context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(dialogContext.tr('插件自动重启失败')),
+          content: Text(
+            dialogContext
+                .tr('插件「{name}」连续两次自动重启失败，已停止运行。请关闭应用后重新打开。')
+                .replaceAll('{name}', name),
+          ),
+          actions: <Widget>[
+            FilledButton(
+              key: const ValueKey('plugin-restart-failure-dismiss'),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(dialogContext.tr('关闭')),
+            ),
+          ],
+        ),
+      );
+    } catch (error, stack) {
+      AppLog.shared.record('plugin restart dialog: $error\n$stack');
+    } finally {
+      _restartDialogOpen = false;
+    }
   }
 
   void _onRootUiChanged() {
@@ -513,7 +593,11 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
     _browseNavigation.dispose();
     if (AppSystemTray.beforeExit != null) AppSystemTray.beforeExit = null;
     _state.removeListener(_onRootUiChanged);
+    _state.pluginManager.removeListener(_onPluginManagerChanged);
     _state.pluginManager.onPermissionRequest = null;
+    if (identical(_activeErrorPresenter?.navigatorKey, _navigatorKey)) {
+      _activeErrorPresenter = null;
+    }
     widget.media.close();
     widget.discord?.dispose();
     widget.session?.close();

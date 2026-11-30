@@ -3,6 +3,20 @@ import 'package:lua_dardo_plus/lua.dart';
 // ignore: implementation_imports
 import 'package:lua_dardo_plus/src/state/lua_state_impl.dart';
 
+/// Thrown when a chunk spends its instruction budget.
+///
+/// Typed so the worker can turn "this VM cannot continue" into the timeout code
+/// the runtime already recovers from, instead of matching on message text.
+class LuaInstructionBudgetException implements Exception {
+  const LuaInstructionBudgetException(this.budget);
+
+  /// The limit that was exhausted; negative means "unlimited" was never set.
+  final int budget;
+
+  @override
+  String toString() => 'Lua instruction limit exceeded ($budget)';
+}
+
 /// Plugin calls and interactive chunks share a configurable budget across nested
 /// calls, including protected calls, so loops cannot freeze the UI.
 class ConsoleCapableLuaState extends LuaStateImpl {
@@ -11,6 +25,7 @@ class ConsoleCapableLuaState extends LuaStateImpl {
   /// Budget for interactive snippets. A negative value means unlimited.
   int consoleInstructionBudget;
   int? _remaining;
+  int _budget = 0;
 
   /// Bounds normal plugin calls as well as interactive console snippets. A
   /// malformed provider must fail its request and release the playback lane
@@ -20,11 +35,14 @@ class ConsoleCapableLuaState extends LuaStateImpl {
     Future<T> Function() action,
   ) async {
     final int? previous = _remaining;
+    final int previousBudget = _budget;
+    _budget = budget;
     _remaining = budget < 0 ? null : budget;
     try {
       return await action();
     } finally {
       _remaining = previous;
+      _budget = previousBudget;
     }
   }
 
@@ -32,7 +50,7 @@ class ConsoleCapableLuaState extends LuaStateImpl {
   int fetch() {
     final remaining = _remaining;
     if (remaining != null) {
-      if (remaining <= 0) throw StateError('Lua instruction limit exceeded');
+      if (remaining <= 0) throw LuaInstructionBudgetException(_budget);
       _remaining = remaining - 1;
     }
     return super.fetch();
@@ -66,6 +84,7 @@ class ConsoleCapableLuaState extends LuaStateImpl {
     // Coroutine states do not inherit the instruction counter. Interactive
     // sessions deliberately keep their code on this one bounded state.
     setTop(0);
+    _budget = consoleInstructionBudget;
     _remaining = consoleInstructionBudget < 0 ? null : consoleInstructionBudget;
     try {
       final text = source.startsWith('=') ? source.substring(1) : source;

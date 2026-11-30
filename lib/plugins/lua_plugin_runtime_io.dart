@@ -8,6 +8,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:pointycastle/export.dart' as pc;
 import 'package:lua_dardo_plus/lua.dart';
 import 'package:path/path.dart' as p;
@@ -54,6 +55,7 @@ class LuaPluginRuntime {
     this.onPlayerControl,
     this.onColors,
     this.onLog,
+    this.onVmCrash,
   }) : networkGranted = networkGranted ?? false;
   final PluginManifest manifest;
   final Map<String, String> sources;
@@ -89,6 +91,16 @@ class LuaPluginRuntime {
   /// request, so this callback only ever sees an authorised palette change.
   final Future<Object?> Function(Map<String, dynamic> spec)? onColors;
   final void Function(Map<String, dynamic> record)? onLog;
+
+  /// Reports a VM that died on its own so its owner can rebuild it.
+  ///
+  /// An isolate error, an isolate that exits without being asked, and an
+  /// exhausted instruction budget all leave this object unusable. The runtime
+  /// only reports: restarting means re-registering the plugin's gateways,
+  /// settings, pages and theme, which the owner already knows how to do from
+  /// its own start path. `reason` is `isolate-error`, `isolate-exit`,
+  /// `timeout`, `instruction-budget` or `debug`.
+  void Function(String reason, Object? error, StackTrace? stack)? onVmCrash;
   late final _scheduler = PluginEventScheduler(
     (event, args) => invoke(event, args),
   );
@@ -125,6 +137,75 @@ class LuaPluginRuntime {
   bool _disposed = false;
   bool get acceptsCalls => !_disposed && !_closed;
   int sessionRevision = 0;
+
+  /// Whether the worker finished its startup handshake.
+  ///
+  /// A failure before the handshake belongs to [start] and is reported as a
+  /// startup error; only a VM that had been answering can crash.
+  bool _live = false;
+
+  /// Whether the current VM died on its own instead of being shut down.
+  bool get crashed => _crashed;
+  bool _crashed = false;
+
+  /// Marks the VM unusable and, once, tells the owner that it crashed.
+  ///
+  /// The worker is abandoned synchronously: a VM stuck in an instruction loop
+  /// still owns a live isolate, and waiting for its 'close' handshake would
+  /// keep a spinning worker alive for the whole shutdown budget.
+  void _failVm(String reason, Object? error, StackTrace? stack) {
+    if (_disposed || _closed) return;
+    _closed = true;
+    _crashed = true;
+    final bool report = _live && onVmCrash != null;
+    _live = false;
+    AppLog.shared.event('lua.vm', 'crash', <String, Object?>{
+      'plugin': manifest.id,
+      'reason': reason,
+      if (error != null) 'error': '$error',
+      if (stack != null) 'stack': '$stack',
+      'reported': report,
+    });
+    _releasePending(const PluginException('插件已崩溃，正在自动重启。'));
+    _abandon();
+    if (!report) return;
+    // Deferred: the caller is this runtime's own port listener, and a restart
+    // rebuilds this object behind its back.
+    final void Function(String, Object?, StackTrace?)? notify = onVmCrash;
+    unawaited(Future<void>.microtask(() => notify?.call(reason, error, stack)));
+  }
+
+  /// Releases the worker without the polite shutdown handshake.
+  void _abandon() {
+    sessionRevision++;
+    _scheduler.cancelAll();
+    _starting = null;
+    final isolate = _isolate;
+    final port = _port;
+    _isolate = null;
+    _commands = null;
+    _port = null;
+    isolate?.kill(priority: Isolate.immediate);
+    // Drop the listener so a late reply from the dead worker can never be read
+    // as an answer on the replacement VM.
+    port?.close();
+  }
+
+  /// Reproduces a worker crash: the VM is abandoned and the owner sees the
+  /// same signal an isolate error sends.
+  @visibleForTesting
+  void debugSimulateCrash([String reason = 'debug']) =>
+      _failVm(reason, 'simulated VM crash', StackTrace.current);
+
+  /// Writes one failed host call (HTTP, permission, extension, plugin log).
+  void _logHostFailure(String call, Object error, StackTrace stack) {
+    AppLog.shared.event('lua.vm', 'host_failed', <String, Object?>{
+      'plugin': manifest.id,
+      'host': call,
+      'error': '$error',
+      'stack': '$stack',
+    });
+  }
 
   /// Starts the clock for one call; the caller must [Timer.cancel] it.
   Timer _armGuard(int id, Completer<Object?> result, Duration budget) {
@@ -170,7 +251,15 @@ class LuaPluginRuntime {
 
   Future<void> _start() async {
     if (_disposed || _closed) throw const PluginException('插件已停止。');
+    _crashed = false;
+    final clock = Stopwatch()..start();
     AppLog.shared.event('lua', 'starting', {'plugin': manifest.id});
+    AppLog.shared.event('lua.vm', 'start', <String, Object?>{
+      'plugin': manifest.id,
+      'instruction_limit': instructionLimit,
+      'timeout_ms': timeout.inMilliseconds,
+      'entry': manifest.entry,
+    });
     final ready = _ready = Completer<void>();
     final port = _port = ReceivePort();
     port.listen((dynamic message) async {
@@ -184,7 +273,8 @@ class LuaPluginRuntime {
             Map<String, dynamic>.from(message['hostHttp'] as Map),
           );
           reply.send({'value': value});
-        } catch (_) {
+        } catch (error, stack) {
+          _logHostFailure('http', error, stack);
           reply.send({'error': true});
         }
       } else if (message is Map && message['hostPermission'] is String) {
@@ -195,7 +285,8 @@ class LuaPluginRuntime {
               : await permissionRequester!(message['hostPermission'] as String);
           if (granted) _grantPermission(message['hostPermission'] as String);
           reply.send({'value': granted});
-        } catch (_) {
+        } catch (error, stack) {
+          _logHostFailure('permission', error, stack);
           reply.send({'error': true});
         }
       } else if (message is Map && message['hostExtension'] is String) {
@@ -238,11 +329,16 @@ class LuaPluginRuntime {
             _ => throw const FormatException('Unknown plugin extension'),
           };
           reply.send({'value': value});
-        } catch (_) {
+        } catch (error, stack) {
+          _logHostFailure('${message['hostExtension']}', error, stack);
           reply.send({'error': true});
         }
       } else if (message is Map && message['hostLog'] is Map) {
-        onLog?.call(Map<String, dynamic>.from(message['hostLog'] as Map));
+        try {
+          onLog?.call(Map<String, dynamic>.from(message['hostLog'] as Map));
+        } catch (error, stack) {
+          _logHostFailure('log', error, stack);
+        }
       } else if (message is Map && message['startupError'] != null) {
         // The isolate already reduced the failure to a one-line description.
         // Keep it in the log: "check the Lua source" without the message the
@@ -258,12 +354,30 @@ class LuaPluginRuntime {
           ready.completeError(const PluginException('插件启动失败，请检查 Lua 源码。'));
         }
         close();
+      } else if (message is List) {
+        // `Isolate.spawn(onError:)` forwards [error, stackTrace] as one list.
+        final Object? error = message.isEmpty ? null : message.first;
+        final Object? stack = message.length > 1 ? message[1] : null;
+        _failVm(
+          'isolate-error',
+          error,
+          stack is StackTrace ? stack : StackTrace.fromString('$stack'),
+        );
+      } else if (message == null) {
+        // `onExit`: the worker went away without being asked. Something closed
+        // or terminated its interpreter, so treat it like a crash instead of
+        // leaving a dead VM to answer every later call with a timeout.
+        _failVm('isolate-exit', null, null);
       } else if (message is Map) {
         final waiter = _pending.remove(message['id']);
         if (message['error'] == true) {
+          final detail = message['detail'] as String? ?? '插件请求失败。';
+          // Interactive chunks carry the frames they died in; plugin
+          // operations never do.
+          final traceback = message['stack'] as String?;
           waiter?.completeError(
             PluginException(
-              message['detail'] as String? ?? '插件请求失败。',
+              traceback == null ? detail : '$detail\n$traceback',
               code: message['code'] as int?,
             ),
           );
@@ -325,9 +439,21 @@ class LuaPluginRuntime {
         guard.cancel();
         if (identical(_ready, ready)) _ready = null;
       }
+      _live = true;
       AppLog.shared.event('lua', 'started', {'plugin': manifest.id});
-    } catch (_) {
+      AppLog.shared.event('lua.vm', 'ready', <String, Object?>{
+        'plugin': manifest.id,
+        'elapsed_ms': clock.elapsedMilliseconds,
+        'revision': sessionRevision,
+      });
+    } catch (error, stack) {
       AppLog.shared.event('lua', 'startup_failed', {'plugin': manifest.id});
+      AppLog.shared.event('lua.vm', 'start-failed', <String, Object?>{
+        'plugin': manifest.id,
+        'elapsed_ms': clock.elapsedMilliseconds,
+        'error': '$error',
+        'stack': '$stack',
+      });
       close();
       rethrow;
     }
@@ -426,12 +552,19 @@ class LuaPluginRuntime {
       // timeout and the caller may repeat it once against the new VM.
       _disarmGuard(id);
       _pending.remove(id);
-      await _reset();
       AppLog.shared.event('lua', 'timeout', {
         'plugin': manifest.id,
         'operation': operation,
         'request': id,
       });
+      AppLog.shared.event('lua.vm', 'timeout', <String, Object?>{
+        'plugin': manifest.id,
+        'operation': operation,
+        'request': id,
+        'elapsed_ms': clock.elapsedMilliseconds,
+        'timeout_ms': (budget ?? timeout).inMilliseconds,
+      });
+      await _unavailable('timeout');
       throw const PluginException(
         '插件响应超时，已自动重启插件。',
         code: PluginException.timeoutCode,
@@ -440,14 +573,21 @@ class LuaPluginRuntime {
       _disarmGuard(id);
       if (error.code == PluginException.timeoutCode) {
         // Instruction-budget failures leave the Lua stack in the same state as
-        // a wall-clock timeout. Recreate the isolate before the next stream
-        // resolve instead of reusing a poisoned VM.
-        await _reset();
+        // a wall-clock timeout: this VM cannot answer again, so it is replaced
+        // instead of reused (see [_unavailable]).
         AppLog.shared.event('lua', 'timeout', {
           'plugin': manifest.id,
           'operation': operation,
           'request': id,
         });
+        AppLog.shared.event('lua.vm', 'instruction-budget', <String, Object?>{
+          'plugin': manifest.id,
+          'operation': operation,
+          'request': id,
+          'budget': instructionLimit,
+          'elapsed_ms': clock.elapsedMilliseconds,
+        });
+        await _unavailable('instruction-budget');
       } else {
         AppLog.shared.event('lua', 'failed', {
           'plugin': manifest.id,
@@ -455,9 +595,17 @@ class LuaPluginRuntime {
           'request': id,
           'elapsed_ms': clock.elapsedMilliseconds,
         });
+        AppLog.shared.event('lua.vm', 'call-failed', <String, Object?>{
+          'plugin': manifest.id,
+          'operation': operation,
+          'request': id,
+          'elapsed_ms': clock.elapsedMilliseconds,
+          'error': error.message,
+          'code': error.code,
+        });
       }
       rethrow;
-    } catch (_) {
+    } catch (error, stack) {
       _disarmGuard(id);
       AppLog.shared.event('lua', 'failed', {
         'plugin': manifest.id,
@@ -465,14 +613,41 @@ class LuaPluginRuntime {
         'request': id,
         'elapsed_ms': clock.elapsedMilliseconds,
       });
+      AppLog.shared.event('lua.vm', 'call-failed', <String, Object?>{
+        'plugin': manifest.id,
+        'operation': operation,
+        'request': id,
+        'elapsed_ms': clock.elapsedMilliseconds,
+        'error': '$error',
+        'stack': '$stack',
+      });
       rethrow;
     }
+  }
+
+  /// Retires a VM that a call can no longer use.
+  ///
+  /// A runtime with an owner (`PluginManager`) reports the failure so the owner
+  /// can rebuild the whole plugin, registrations included. A standalone VM —
+  /// the developer console's — has nobody to do that, so it rebuilds its own
+  /// isolate on the next call, as it always has.
+  Future<void> _unavailable(String reason) async {
+    if (onVmCrash != null) {
+      _failVm(reason, null, null);
+      return;
+    }
+    AppLog.shared.event('lua.vm', 'reset', <String, Object?>{
+      'plugin': manifest.id,
+      'reason': reason,
+    });
+    await _reset();
   }
 
   /// Runs an interactive chunk on the same serial queue as plugin operations.
   Future<List<String>> evaluate(String source) async {
     final result = Completer<List<String>>();
     _calls = _calls.then((_) async {
+      final clock = Stopwatch()..start();
       try {
         await start();
         if (_closed) throw const PluginException('插件已停止。');
@@ -483,11 +658,35 @@ class LuaPluginRuntime {
         try {
           _commands!.send({'id': id, 'source': source});
           final value = await pending.future;
-          result.complete(List<String>.from(value as List));
+          final List<String> output = List<String>.from(value as List);
+          AppLog.shared.event('lua.vm', 'evaluate', <String, Object?>{
+            'plugin': manifest.id,
+            'request': id,
+            'elapsed_ms': clock.elapsedMilliseconds,
+            'output_lines': output.length,
+          });
+          result.complete(output);
         } finally {
           _disarmGuard(id);
         }
       } catch (error, stack) {
+        AppLog.shared.event('lua.vm', 'evaluate-failed', <String, Object?>{
+          'plugin': manifest.id,
+          'elapsed_ms': clock.elapsedMilliseconds,
+          'error': '$error',
+          'stack': '$stack',
+        });
+        // A console chunk that ran into the instruction budget is the other
+        // way this VM becomes unusable; name it instead of reporting a timeout.
+        if (error is PluginException &&
+            error.code == PluginException.timeoutCode) {
+          AppLog.shared.event('lua.vm', 'instruction-budget', <String, Object?>{
+            'plugin': manifest.id,
+            'operation': 'evaluate',
+            'budget': instructionLimit,
+            'elapsed_ms': clock.elapsedMilliseconds,
+          });
+        }
         if (error is TimeoutException) close();
         result.completeError(error, stack);
       }
@@ -528,10 +727,17 @@ class LuaPluginRuntime {
   }
 
   Future<void> _teardown() async {
+    final clock = Stopwatch()..start();
     sessionRevision++;
     _closed = true;
+    _live = false;
     _scheduler.cancelAll();
     AppLog.shared.event('lua', 'closed', {'plugin': manifest.id});
+    AppLog.shared.event('lua.vm', 'shutdown', <String, Object?>{
+      'plugin': manifest.id,
+      'revision': sessionRevision,
+      'crashed': _crashed,
+    });
     final isolate = _isolate;
     final commands = _commands;
     final port = _port;
@@ -560,6 +766,10 @@ class LuaPluginRuntime {
       }
     }
     isolate?.kill(priority: Isolate.immediate);
+    AppLog.shared.event('lua.vm', 'shutdown-complete', <String, Object?>{
+      'plugin': manifest.id,
+      'elapsed_ms': clock.elapsedMilliseconds,
+    });
   }
 }
 
@@ -700,19 +910,29 @@ Future<void> _runPlugin(Map<String, dynamic> config) async {
         } else {
           output.send({'id': request['id'], 'value': value});
         }
-      } catch (error) {
+      } catch (error, stack) {
         // Interpreter errors can include the whole Lua chunk or an upstream
         // body. Neither is safe to expose through app logs or the login UI.
         final code = RegExp(
           r'(?:Gateway code|HTTP) (\d{3,6})',
         ).allMatches('$error').lastOrNull?.group(1);
+        // Only an interactive console chunk gets the interpreter's own words:
+        // a plugin operation never forwards a body or a chunk to the UI.
+        final consoleRequest = request['source'] is String;
         output.send({
           'id': request['id'],
           'error': true,
-          'detail': request['source'] is String ? '$error' : '插件请求失败，请重试或更新插件。',
+          'detail': consoleRequest
+              ? _boundedDetail('$error')
+              : '插件请求失败，请重试或更新插件。',
+          // The frames the chunk died in. `lua_dardo_plus` formats its errors
+          // as `[chunk:line] message` but has no Lua call stack, so this Dart
+          // stack is the only traceback a console session can echo.
+          if (consoleRequest) 'stack': _boundedDetail('$stack'),
           'code':
-              error is StateError &&
-                  error.message == 'Lua instruction limit exceeded'
+              error is LuaInstructionBudgetException ||
+                  (error is StateError &&
+                      error.message == 'Lua instruction limit exceeded')
               ? PluginException.timeoutCode
               : int.tryParse(code ?? ''),
         });
@@ -720,6 +940,10 @@ Future<void> _runPlugin(Map<String, dynamic> config) async {
     });
   });
 }
+
+/// Caps one interpreter report before it crosses the isolate port.
+String _boundedDetail(String value, [int maximum = 12000]) =>
+    value.length <= maximum ? value : '${value.substring(0, maximum)}\n…';
 
 class _PluginHost {
   _PluginHost(

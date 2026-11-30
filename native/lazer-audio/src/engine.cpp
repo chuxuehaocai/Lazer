@@ -540,6 +540,12 @@ int32_t Engine::open(
     limiterGainReductionMilliDb_.store(0, std::memory_order_release);
     outputClippedSampleCount_.store(0, std::memory_order_release);
     outputTelemetryValid_.store(false, std::memory_order_release);
+    {
+        std::lock_guard analysisGuard(analysisMutex_);
+        analysisSamples_.fill(0.0f);
+        analysisWriteIndex_ = 0;
+        analysisSampleCount_ = 0;
+    }
     underrunActive_.store(0, std::memory_order_release);
     underrunFrames_.store(0, std::memory_order_release);
     streamStarted_ = false;
@@ -1690,6 +1696,24 @@ void Engine::snapshot(LazerAudioSnapshot &out) {
     out.ring_high_watermark_frames = ringHighWatermarkFrames_.load(std::memory_order_relaxed);
 }
 
+/* Copies the newest analysis samples, oldest first, so a visualizer can run an FFT over the block
+ * the listener is actually hearing. The rate is the output session's clock (the block arrives at the
+ * device clock), and `0` covers both "no source is open" and "the float chain is bypassed" for
+ * bit-perfect, DoP or native DSD — silence is a full window of zeros, a different answer. */
+int32_t Engine::readSamples(float *out, int32_t capacity) {
+    if (out == nullptr || capacity <= 0) return 0;
+    std::lock_guard guard(analysisMutex_);
+    const size_t count = std::min<size_t>(
+        static_cast<size_t>(capacity), analysisSampleCount_);
+    if (count == 0) return 0;
+    const size_t start = (analysisWriteIndex_ + kAnalysisSampleCapacity - count) %
+        kAnalysisSampleCapacity;
+    for (size_t index = 0; index < count; ++index) {
+        out[index] = analysisSamples_[(start + index) % kAnalysisSampleCapacity];
+    }
+    return static_cast<int32_t>(count);
+}
+
 void Engine::streamInfo(LazerAudioStreamInfo &out) {
     /* A callback can reenter this API while open/stop holds lifecycleMutex_. Never deadlock it;
      * return an unknown snapshot if the output lifecycle is changing. */
@@ -2632,6 +2656,28 @@ int32_t Engine::accept(const uint8_t *bytes, int32_t frameCount) {
     }
 
     const double limiterReductionDb = dsp_.process(samples, static_cast<size_t>(frames));
+    {
+        /* Publish the block the chain just produced for the visualizer. The channel count is read
+         * from the target format on purpose: the AutoMix block above has its own narrower scope,
+         * and the mono downmix has to average every channel of the block that is about to reach
+         * the ring. */
+        std::lock_guard analysisGuard(analysisMutex_);
+        const size_t analysisChannels =
+            static_cast<size_t>(std::max(outputSession_.target.channels, 1));
+        for (int32_t frame = 0; frame < frames; ++frame) {
+            double mono = 0.0;
+            for (size_t channel = 0; channel < analysisChannels; ++channel) {
+                mono += samples[static_cast<size_t>(frame) * analysisChannels + channel];
+            }
+            analysisSamples_[analysisWriteIndex_] =
+                static_cast<float>(mono / static_cast<double>(analysisChannels));
+            analysisWriteIndex_ =
+                (analysisWriteIndex_ + 1) % kAnalysisSampleCapacity;
+            analysisSampleCount_ = std::min(
+                analysisSampleCount_ + 1,
+                kAnalysisSampleCapacity);
+        }
+    }
     const size_t sampleCount = static_cast<size_t>(frames) *
         static_cast<size_t>(std::max(outputSession_.target.channels, 1));
     const int32_t peakMilliDbfs = samplePeakMilliDbfs(samples, sampleCount);

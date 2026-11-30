@@ -17,6 +17,7 @@ import '../theme/lazer_theme.dart';
 import '../tv/tv_mode.dart';
 import '../widgets/catalog_links.dart';
 import '../widgets/accessible_controls.dart';
+import '../widgets/apple_like_waves.dart';
 import '../widgets/cover_transition.dart';
 import '../widgets/track_batch_bar.dart';
 import '../widgets/window_chrome.dart';
@@ -540,6 +541,17 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
                                   tracks,
                                   folderName: widget.playlist.name,
                                 ),
+                          // The header's own visualizer: it follows the engine's
+                          // real PCM while this collection is playing and rests
+                          // flat otherwise, so it costs no layout height.
+                          waves: AppleLikeWaves(
+                            state: widget.state,
+                            height: 26,
+                            bandCount: compact ? 12 : 18,
+                            color: AppleSemanticColors.of(
+                              context,
+                            ).accent.withValues(alpha: .85),
+                          ),
                         ),
                         const SizedBox(height: 22),
                         if (_error != null)
@@ -698,12 +710,20 @@ class AppPlaylistHeader extends StatelessWidget {
     this.cover,
     this.transitionIdentity,
     this.showShuffle = true,
+    this.waves,
   });
 
   final Playlist playlist;
   final bool compact;
   final VoidCallback? onPlay;
   final VoidCallback? onDownload;
+
+  /// Decorative playback visualizer drawn under the transport row.
+  ///
+  /// Null for headers with no playing session to follow (a chart opened from
+  /// search, a widget test that only measures the controls), and null keeps the
+  /// header exactly as tall as it was before the visualizer moved here.
+  final Widget? waves;
 
   /// Starts the same list in a shuffled order. A chart header hides it because
   /// a chart's order is its meaning.
@@ -910,6 +930,10 @@ class AppPlaylistHeader extends StatelessWidget {
               ),
           ],
         ),
+        // The visualizer sits below the transport row and is the only part of
+        // this column that is decorative, so it is added last and only when the
+        // caller has a playing session to follow.
+        if (waves != null) ...[const SizedBox(height: 12), waves!],
       ],
     );
     if (compact) {

@@ -3,15 +3,25 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../audio/audio_engine.dart';
 import '../state/app_state.dart';
 import '../visualizer/apple_like_waves_core.dart';
+import '../visualizer/apple_like_waves_samples.dart';
 
 /// Apple-like audio capsules driven by the live playback clock.
 ///
 /// The upstream component separates signal analysis from presentation. The app
 /// keeps that boundary here as well. [SpectrumAnalyzer] owns the 2048-sample
 /// FFT and envelope chain, while this widget advances the same capsule spring
-/// from the current track position and playback state.
+/// from the current track and playback state.
+///
+/// The analysed window is the engine's own PCM whenever an engine can publish
+/// it ([AnalysisSampleSource]): the native `lazer-audio` session taps the block
+/// it has just processed, so the capsules follow what the listener hears. An
+/// engine whose decoder lives inside the platform (`just_audio`, media_kit,
+/// `mpv`), and a native session running bit-perfect/DoP/native DSD, publish
+/// nothing; only then does [AnalysisSampleWindow.fillSynthetic] supply the
+/// decorative shape, which is generated and never presented as a measurement.
 class AppleLikeWaves extends StatefulWidget {
   const AppleLikeWaves({
     super.key,
@@ -28,6 +38,12 @@ class AppleLikeWaves extends StatefulWidget {
   final Color? color;
   final double reactivity;
 
+  /// Sample rate assumed when no engine reports one.
+  ///
+  /// Engines that publish PCM report the rate they negotiated, and the FFT is
+  /// rebuilt for it; this is the fallback for the synthetic path only.
+  static const double defaultSampleRate = 48000;
+
   @override
   State<AppleLikeWaves> createState() => _AppleLikeWavesState();
 }
@@ -37,12 +53,23 @@ class _AppleLikeWavesState extends State<AppleLikeWaves>
   late final Ticker _ticker;
   late SpectrumAnalyzer _analyzer;
   late CapsuleSpringFollower _follower;
+  final AnalysisSampleWindow _window = AnalysisSampleWindow();
+  double _sampleRate = AppleLikeWaves.defaultSampleRate;
   List<double> _positions = const <double>[];
   Duration? _lastElapsed;
   String? _trackId;
   int _trackSeed = 0;
 
   int get _count => math.max(1, widget.bandCount);
+
+  /// The engine's PCM tap, when this launch has one. The app's engine surface is
+  /// engine-agnostic, so the capability is asked for rather than assumed.
+  AnalysisSampleSource? get _sampleSource {
+    final AudioEngine? engine = widget.state.audioEngine;
+    return engine is AnalysisSampleSource
+        ? engine as AnalysisSampleSource
+        : null;
+  }
 
   @override
   void initState() {
@@ -82,12 +109,63 @@ class _AppleLikeWavesState extends State<AppleLikeWaves>
     } else if (!active && _ticker.isActive) {
       _ticker.stop();
       _lastElapsed = null;
+      _settle();
     }
   }
 
-  void _createSignalState() {
+  /// Parks every capsule at its resting height.
+  ///
+  /// Without this a paused track keeps painting the last frame it animated, so
+  /// the header of a list would show a frozen song. The rebuild is skipped while
+  /// the framework is already building this widget (`didUpdateWidget`), because
+  /// that frame repaints it anyway and `setState` is not allowed there.
+  void _settle() {
+    _analyzer.reset();
+    _follower.reset();
+    _window.reset();
+    _lastElapsed = null;
+    if (_positions.every((double value) => value == 0)) return;
+    _positions = List<double>.filled(_count, 0);
+    if (!mounted ||
+        SchedulerBinding.instance.schedulerPhase ==
+            SchedulerPhase.persistentCallbacks) {
+      return;
+    }
+    setState(() {});
+  }
+
+  /// The clock rate of the samples about to be analysed.
+  double get _reportedSampleRate {
+    final double rate = _sampleSource?.analysisSampleRate ?? 0;
+    return rate.isFinite && rate > 0.5
+        ? rate
+        : AppleLikeWaves.defaultSampleRate;
+  }
+
+  /// Rebuilds the analyser when the engine negotiated a different clock.
+  ///
+  /// Band edges are frequencies but the FFT works in bins, and the bin width is
+  /// `rate / 2048`: analysing a 44.1 kHz stream at an assumed 48 kHz moves every
+  /// capsule to the wrong frequency. The cost is one frame of spring state at a
+  /// track boundary, where the waveform restarts anyway.
+  void _syncSampleRate() {
+    final double rate = _reportedSampleRate;
+    if ((rate - _sampleRate).abs() < 0.5) return;
+    _sampleRate = rate;
     _analyzer = SpectrumAnalyzer(
       bandCount: _count,
+      sampleRate: rate,
+      reactivity: widget.reactivity,
+    );
+  }
+
+  void _createSignalState() {
+    // A different [AppState] can mean a different engine, and therefore a
+    // different clock: pick the rate up before the analyser is built.
+    _sampleRate = _reportedSampleRate;
+    _analyzer = SpectrumAnalyzer(
+      bandCount: _count,
+      sampleRate: _sampleRate,
       reactivity: widget.reactivity,
     );
     _follower = CapsuleSpringFollower(
@@ -101,6 +179,7 @@ class _AppleLikeWavesState extends State<AppleLikeWaves>
     _lastElapsed = null;
     _trackId = null;
     _trackSeed = 0;
+    _window.reset();
   }
 
   void _onTick(Duration elapsed) {
@@ -122,7 +201,8 @@ class _AppleLikeWavesState extends State<AppleLikeWaves>
       _follower.reset();
     }
 
-    _analyzer.pushSamples(_samplesFor(state, frameDt));
+    _syncSampleRate();
+    _analyzer.pushSamples(_samplesFor(state));
     final List<double> targets = state.playing && track != null
         ? _analyzer.step(frameDt)
         : List<double>.filled(_count, 0);
@@ -139,29 +219,21 @@ class _AppleLikeWavesState extends State<AppleLikeWaves>
     setState(() {});
   }
 
-  List<double> _samplesFor(AppState state, double dt) {
-    final List<double> samples = List<double>.filled(256, 0);
+  /// The PCM window for this frame: engine samples first, decorative shape last.
+  List<double> _samplesFor(AppState state) {
+    if (_window.pull(_sampleSource)) return _window.samples;
     final track = state.current;
-    if (track == null || !state.playing || !state.audioReady) return samples;
-
-    final double start =
-        state.precisePosition.inMicroseconds / Duration.microsecondsPerSecond;
-    final int seed = _trackSeed;
-    final double fundamental = 76.0 + seed % 86;
-    final double tempo = 0.72 + (seed % 37) / 100.0;
-    final double level = (state.volume * (0.72 + 0.28 * math.sin(start * 0.37)))
-        .clamp(0.0, 1.0);
-    for (int index = 0; index < samples.length; index++) {
-      final double time = start + index / _analyzer.sampleRate;
-      final double beat = math.max(0.0, math.sin(2 * math.pi * tempo * time));
-      final double envelope = (0.24 + 0.76 * beat) * level;
-      samples[index] =
-          envelope *
-          (0.52 * math.sin(2 * math.pi * fundamental * time) +
-              0.30 * math.sin(2 * math.pi * fundamental * 2.01 * time) +
-              0.18 * math.sin(2 * math.pi * fundamental * 4.03 * time));
-    }
-    return samples;
+    final bool audible = track != null && state.playing && state.audioReady;
+    _window.fillSynthetic(
+      startSeconds: audible
+          ? state.precisePosition.inMicroseconds /
+                Duration.microsecondsPerSecond
+          : 0,
+      sampleRate: _sampleRate,
+      seed: _trackSeed,
+      level: audible ? state.volume : 0,
+    );
+    return _window.samples;
   }
 
   @override

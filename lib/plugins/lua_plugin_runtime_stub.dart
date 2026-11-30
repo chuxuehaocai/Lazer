@@ -32,6 +32,7 @@ class LuaPluginRuntime {
     this.onPlayerControl,
     this.onColors,
     this.onLog,
+    this.onVmCrash,
   });
   final PluginManifest manifest;
   final Map<String, String> sources;
@@ -56,6 +57,14 @@ class LuaPluginRuntime {
   final Future<Object?> Function(Map<String, dynamic> spec)? onPlayerControl;
   final Future<Object?> Function(Map<String, dynamic> spec)? onColors;
   final void Function(Map<String, dynamic> record)? onLog;
+
+  /// Reports a VM that died on its own so its owner can rebuild it. The
+  /// platform stub has no VM to crash; the field keeps every build's
+  /// constructor identical.
+  void Function(String reason, Object? error, StackTrace? stack)? onVmCrash;
+
+  /// Reproduces a VM crash in tests of the shared plugin manager contract.
+  void debugSimulateCrash([String reason = 'debug']) {}
 
   void setInstructionLimit(int value) {
     instructionLimit = normalizeLuaVmInstructionLimit(value);

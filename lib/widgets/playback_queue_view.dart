@@ -9,6 +9,7 @@ import '../state/build_safe_notifier.dart';
 import '../theme/apple_design.dart';
 import '../tv/tv_mode.dart';
 import 'accessible_controls.dart';
+import 'apple_like_waves.dart';
 import 'apple_ui.dart';
 import 'copyable_song_title.dart';
 import 'interaction_feedback.dart';
@@ -125,7 +126,7 @@ class _PlaybackQueueViewState extends State<PlaybackQueueView> {
           top: false,
           child: Column(
             children: <Widget>[
-              if (widget.showHeader)
+              if (widget.showHeader) ...<Widget>[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 14, 10, 8),
                   child: Row(
@@ -159,6 +160,20 @@ class _PlaybackQueueViewState extends State<PlaybackQueueView> {
                     ],
                   ),
                 ),
+                // The queue belongs to playback, so it carries the visualizer:
+                // it follows the engine's real PCM and lies flat when nothing is
+                // playing, which keeps the row's height constant in the side
+                // panel, the floating card and the bottom sheet alike.
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: AppleLikeWaves(
+                    state: state,
+                    height: 20,
+                    bandCount: 12,
+                    color: apple.accent.withValues(alpha: .85),
+                  ),
+                ),
+              ],
               Expanded(
                 child: queue.isEmpty
                     ? LayoutBuilder(
