@@ -117,9 +117,28 @@ class MediaRequestRules {
   }
 
   static void remove(String owner) => _owners.remove(owner);
+
+  /// Headers a resolved stream may never carry into playback requests.
+  ///
+  /// `Range` overrides the player's own range management: on the media_kit
+  /// (mpv) path just_audio merges "player request headers first, remembered
+  /// headers last", so a remembered `bytes=0-` defeats every seek. The rest
+  /// (hop-by-hop, credentials, framing) comes from [_forbiddenHeaders].
+  static const Set<String> _forbiddenStreamHeaders = <String>{
+    'range',
+    ..._forbiddenHeaders,
+  };
+
   static void rememberStream(String url, Map<String, String> headers) {
+    final Map<String, String> safe = <String, String>{};
+    headers.forEach((name, value) {
+      final String key = name.toLowerCase();
+      if (!_forbiddenStreamHeaders.contains(key) && value.isNotEmpty) {
+        safe[name] = value;
+      }
+    });
     _streams.remove(url);
-    _streams[url] = Map.unmodifiable(headers);
+    _streams[url] = Map.unmodifiable(safe);
     while (_streams.length > 128) {
       _streams.remove(_streams.keys.first);
     }
