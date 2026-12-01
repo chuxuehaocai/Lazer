@@ -45,6 +45,7 @@ import 'accessibility/lazer_binding.dart';
 import 'state/hifi_settings.dart';
 import 'tv/tv_mode.dart';
 import 'tv/lan_remote.dart';
+import 'updates/update_install.dart';
 import 'watch/watch_shell.dart';
 import 'widgets/window_frame.dart';
 import 'widgets/windows_backdrop.dart';
@@ -205,6 +206,10 @@ Future<void> main(List<String> args) async {
         await ExceptionPolicy.shared.load(prefs);
         SystemHttpProxy.initFromPreferences(prefs);
         WebEgressPreferences.shared.initFromPreferences(prefs);
+        // Release archives left by an earlier in-app update attempt are only
+        // useful to the installer that already ran; sweeping them here keeps
+        // the cache from growing across versions.
+        unawaited(_pruneUpdateDownloads());
         LazerAudioLoader.importedLibraryPath = prefs.getString(
           'lazer_native_engine_path',
         );
@@ -349,6 +354,9 @@ void _reportUncaughtError(Object error, StackTrace stack, String phase) {
   if (presenter == null) return;
   unawaited(presenter.show(error, stack, phase: phase));
 }
+
+/// Deletes release archives an earlier in-app update left behind.
+Future<void> _pruneUpdateDownloads() => pruneStaleUpdateDownloads();
 
 Future<bool> _runLyricsOverlay(List<String> args) async {
   if (args.length < 3 || args.first != 'multi_window') return false;

@@ -1469,5 +1469,22 @@
   "插件自动重启失败": "Plugin restart failed",
   "插件「{name}」连续两次自动重启失败，已停止运行。请关闭应用后重新打开。": "Plugin \"{name}\" failed to restart twice in a row and has stopped. Close the app and open it again.",
   "插件自动重启失败，请关闭应用后重新打开。": "The plugin could not be restarted. Close the app and open it again.",
-  "插件已崩溃，正在自动重启。": "The plugin VM crashed; restarting it automatically."
+  "插件已崩溃，正在自动重启。": "The plugin VM crashed; restarting it automatically.",
+  "应用更新": "App updates",
+  "通过 gh-proxy.com 下载更新": "Download updates through gh-proxy.com",
+  "中国大陆网络更稳定；关闭后直接从 GitHub 下载": "More reliable from mainland China; off downloads straight from GitHub",
+  "启动后自动续播": "Resume playback on launch",
+  "打开应用后自动播放上次歌曲，并从保存的位置继续": "Starts the last song from where it left off when the app opens",
+  "立即更新": "Update now",
+  "可以直接在应用内下载并安装，完成后会自动重启": "Downloads and installs inside the app, then restarts when done",
+  "这个版本没有适合本机的安装包，请前往发布页下载": "This release has no package for this device; download it from the release page",
+  "正在准备下载…": "Preparing the download…",
+  "正在下载 {size}": "Downloading {size}",
+  "正在下载 {received} / {total}": "Downloading {received} / {total}",
+  "正在解压并准备安装…": "Unpacking and preparing the install…",
+  "更新准备完成，应用即将重启": "The update is ready; the app is about to restart",
+  "已交给系统安装程序，请按提示完成更新": "Handed to the system installer; follow its prompts",
+  "已下载更新包，请手动完成安装": "The package is downloaded; finish the install manually",
+  "更新包已下载到 {path}，请手动完成安装": "The package is saved at {path}; finish the install manually",
+  "更新失败，请稍后重试": "The update failed; try again in a moment"
 }

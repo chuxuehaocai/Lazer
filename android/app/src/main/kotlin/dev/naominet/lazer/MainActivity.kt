@@ -17,6 +17,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.os.VibratorManager
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioService
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -144,16 +145,25 @@ class MainActivity : AudioServiceActivity() {
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATES_CHANNEL)
             .setMethodCallHandler { call, result ->
-                if (call.method != "openUrl") {
-                    result.notImplemented()
-                    return@setMethodCallHandler
+                when (call.method) {
+                    "openUrl" -> {
+                        val url = call.argument<String>("url")?.trim()
+                        if (url.isNullOrEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        result.success(openInBrowser(url))
+                    }
+                    "installApk" -> {
+                        val path = call.argument<String>("path")?.trim()
+                        if (path.isNullOrEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        result.success(installApk(path))
+                    }
+                    else -> result.notImplemented()
                 }
-                val url = call.argument<String>("url")?.trim()
-                if (url.isNullOrEmpty()) {
-                    result.success(false)
-                    return@setMethodCallHandler
-                }
-                result.success(openInBrowser(url))
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_WIDGETS_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -288,6 +298,41 @@ class MainActivity : AudioServiceActivity() {
     } catch (_: Exception) {
         // A device without a browser is unusual but not an error worth crashing
         // for; the update dialog still shows the URL as selectable text.
+        false
+    }
+
+    /// Hands a downloaded APK to the platform installer.
+    ///
+    /// The file lives in the app's own cache directory, so it is shared through
+    /// the `FileProvider` declared in the manifest rather than a `file://` URI
+    /// (which Android 7 removed). Without the "install unknown apps" grant the
+    /// system shows its own settings screen instead of the install prompt, so
+    /// the result still means the user was given a way forward.
+    private fun installApk(path: String): Boolean = try {
+        val file = java.io.File(path)
+        if (!file.isFile) {
+            false
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !packageManager.canRequestPackageInstalls()
+            ) {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
+            startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        }
+    } catch (_: Exception) {
         false
     }
 

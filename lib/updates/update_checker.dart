@@ -6,6 +6,47 @@ import 'package:http/http.dart' as http;
 import '../utils/system_http.dart';
 import 'release_version.dart';
 
+/// A downloadable file attached to a GitHub release.
+class ReleaseAsset {
+  const ReleaseAsset({
+    required this.name,
+    required this.url,
+    this.size = 0,
+    this.sha256,
+  });
+
+  final String name;
+  final Uri url;
+  final int size;
+  final String? sha256;
+
+  static ReleaseAsset? fromJson(Object? value) {
+    if (value is! Map<String, dynamic>) return null;
+    final Object? rawName = value['name'];
+    final Object? rawUrl = value['browser_download_url'];
+    if (rawName is! String || rawName.trim().isEmpty || rawUrl is! String) {
+      return null;
+    }
+    final Uri? url = Uri.tryParse(rawUrl.trim());
+    if (url == null || (url.scheme != 'http' && url.scheme != 'https')) {
+      return null;
+    }
+    final Object? rawDigest = value['digest'];
+    final String? digest = rawDigest is String && rawDigest.startsWith('sha256:')
+        ? rawDigest.substring('sha256:'.length).toLowerCase()
+        : null;
+    final Object? rawSize = value['size'];
+    return ReleaseAsset(
+      name: rawName.trim(),
+      url: url,
+      size: rawSize is int && rawSize >= 0 ? rawSize : 0,
+      sha256: digest != null && RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)
+          ? digest
+          : null,
+    );
+  }
+}
+
 /// A published GitHub release reduced to what the update prompt needs.
 class AppRelease {
   const AppRelease({
@@ -16,6 +57,7 @@ class AppRelease {
     required this.url,
     required this.prerelease,
     this.publishedAt,
+    this.assets = const <ReleaseAsset>[],
   });
 
   /// The original tag, e.g. `v2.0.0-beta.2`.
@@ -34,6 +76,7 @@ class AppRelease {
 
   final bool prerelease;
   final DateTime? publishedAt;
+  final List<ReleaseAsset> assets;
 
   /// Reads one entry of the GitHub releases API. Malformed or draft entries
   /// become null so one bad release cannot hide the rest.
@@ -58,6 +101,12 @@ class AppRelease {
           : '${UpdateChecker.repositoryUrl}/releases/tag/${rawTag.trim()}',
       prerelease: json['prerelease'] == true || version.isPreRelease,
       publishedAt: DateTime.tryParse('${json['published_at'] ?? ''}'),
+      assets: <ReleaseAsset>[
+        for (final Object? item in (json['assets'] is List
+            ? json['assets'] as List<Object?>
+            : const <Object?>[]))
+          if (ReleaseAsset.fromJson(item) case final ReleaseAsset asset) asset,
+      ],
     );
   }
 }

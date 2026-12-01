@@ -381,3 +381,29 @@ labelled as such instead of silently behaving like the fallback.
    format" into a bit-exactness result.
 3. Feed ReplayGain from the local-library metadata into `LazerOpenSettings`.
 4. Verify on Linux (ALSA `hw:`) and macOS (CoreAudio HAL, Hog Mode).
+
+## Synthetic waves through the real engine
+
+`lib/audio/synthetic_wave_pcm.dart` renders a deterministic PCM16 WAV
+(harmonic series, short attack/release envelope) without Flutter, and
+`lib/audio/synthetic_wave_fixture.dart` hands that file to whichever
+`AudioEngine` is active with a plain `setUrl` + `play`. Nothing is injected into
+the visualizer: the wave the capsule reads is whatever the engine publishes
+after its own DSP.
+
+The point of the fixture is to prove the whole chain on a machine that has the
+native engine staged:
+
+1. `dart tool/build_native_audio.dart` stages `lazer-audio` next to the app.
+2. `dart tool/native_engine_smoke.dart` synthesizes its own WAV (no bundled
+   tone needed), opens it through the engine's file reader, plays it, and reads
+   `lazer_audio_read_samples` to assert the post-DSP ring carries non-silent
+   samples for the track. `--file <path>` keeps the old behaviour of driving a
+   specific file.
+3. `AppleLikeWaves` reads the same ring through `AnalysisSampleSource`, so the
+   animation and the assertion above describe one signal, not two.
+
+`AnalysisSampleWindow.fillSynthetic` still exists, but only for engines that
+expose no PCM tap (`JustAudioEngine`); it is a visual fallback, not a
+substitute for the path above.
+

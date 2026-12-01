@@ -40,6 +40,7 @@ import '../lyrics/spacing.dart';
 import '../listening/listening_statistics.dart';
 import '../updates/release_version.dart';
 import '../updates/update_checker.dart';
+import '../updates/update_flow.dart';
 import '../utils/background_image.dart';
 import '../ui/background.dart' show albumSeedForCover;
 import 'build_safe_notifier.dart';
@@ -241,10 +242,12 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     PlaybackQueueStore? queueStore,
     ListeningStatisticsController? listeningStatistics,
     UpdateChecker? updateChecker,
+    UpdateFlow? updateFlow,
     this.audioEngine,
     this._independentPlayback = false,
     bool autoMixEnabled = false,
     this.skipUnavailableSongs = true,
+    this.autoResumePlayback = true,
     this.enableExternalCharts = false,
     this.deviceIsTelevision = false,
     this.deviceIsTablet = false,
@@ -271,6 +274,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
        listeningStatistics =
            listeningStatistics ?? ListeningStatisticsController(),
        updateChecker = updateChecker ?? UpdateChecker(),
+       _injectedUpdateFlow = updateFlow,
        pluginManager = pluginManager ?? PluginManager(),
        _injectedPluginMarket = pluginMarket,
        _systemWidgets = systemWidgets ?? SystemWidgetsBridge(),
@@ -553,6 +557,10 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   /// due to server errors or unavailable access (e.g. VIP-only / locked tracks).
   bool skipUnavailableSongs;
 
+  /// Whether a persisted playing snapshot should start automatically at launch.
+  /// The default keeps the historical resume-on-launch behavior.
+  bool autoResumePlayback;
+
   /// Whether the Android device under this app is a television.
   ///
   /// Detected natively before the first frame (Leanback / `UI_MODE_TYPE_
@@ -569,6 +577,23 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
 
   /// Finds newer GitHub releases for this build.
   final UpdateChecker updateChecker;
+
+  final UpdateFlow? _injectedUpdateFlow;
+  UpdateFlow? _updateFlow;
+
+  /// The in-app update that installs a release inside the app.
+  ///
+  /// Created on first use so a session that never opens the update dialog pays
+  /// nothing for it, and injected by tests so no download is attempted.
+  UpdateFlow get updateFlow =>
+      _updateFlow ??= _injectedUpdateFlow ?? UpdateFlow();
+
+  /// Whether release archives are downloaded through `gh-proxy.com`.
+  ///
+  /// On by default: the release CDN is unreliable from mainland China, and a
+  /// broken update path is worse than the extra hop. The network settings
+  /// switch turns it off for networks where the mirror is the slower route.
+  bool ghProxyEnabled = true;
 
   /// Whether a release check is in flight.
   bool updateChecking = false;
@@ -718,6 +743,24 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('lazer_skip_unavailable_songs', skipUnavailableSongs);
+  }
+
+  Future<void> setAutoResumePlayback(bool value) async {
+    if (autoResumePlayback == value) return;
+    autoResumePlayback = value;
+    if (!value) _resumeAfterRestore = false;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('lazer_auto_resume_playback', autoResumePlayback);
+  }
+
+  /// Turns the `gh-proxy.com` download route on or off.
+  Future<void> setGhProxyEnabled(bool value) async {
+    if (ghProxyEnabled == value) return;
+    ghProxyEnabled = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('lazer_update_gh_proxy', ghProxyEnabled);
   }
 
   /// How the current song hands over to the next one in the queue.
@@ -2700,6 +2743,8 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       discordClientId = prefs.getString('lazer_discord_client_id') ?? '';
       skipUnavailableSongs =
           prefs.getBool('lazer_skip_unavailable_songs') ?? skipUnavailableSongs;
+      autoResumePlayback =
+          prefs.getBool('lazer_auto_resume_playback') ?? autoResumePlayback;
       _autoMixDurationSeconds =
           (prefs.getInt('lazer_automix_duration_seconds') ??
                   defaultAutoMixDurationSeconds)
@@ -3113,6 +3158,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
           .clamp(1, 10);
       skippedUpdateVersion = prefs.getString('lazer_skipped_update');
       updateCheckedAt = prefs.getInt('lazer_update_checked_at') ?? 0;
+      ghProxyEnabled = prefs.getBool('lazer_update_gh_proxy') ?? ghProxyEnabled;
       _restorePlayUploads(prefs);
     } catch (_) {}
     // Apply interaction preferences before session and catalogue requests.
@@ -3196,7 +3242,10 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     } catch (_) {
       return;
     }
-    if (!_resumeAfterRestore || _presentationDisposed || current == null) {
+    if (!autoResumePlayback ||
+        !_resumeAfterRestore ||
+        _presentationDisposed ||
+        current == null) {
       return;
     }
     // A user action received while the snapshot was loading owns playback now.
@@ -6099,7 +6148,8 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _queueIndex = snapshot.index;
     _position = snapshot.position;
     _resumePositionOnOpen = _position > Duration.zero;
-    _resumeAfterRestore = snapshot.playing && _queue.isNotEmpty;
+    _resumeAfterRestore =
+        autoResumePlayback && snapshot.playing && _queue.isNotEmpty;
     currentArtwork.update(current);
     notifyListeners();
   }
@@ -7195,6 +7245,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _musicPlatforms.cancelPending();
     pluginManager.removeListener(_onPluginManagerChanged);
     if (_injectedPluginMarket == null) _pluginMarketInstance?.dispose();
+    _updateFlow?.dispose();
     _pluginNativeApi.close();
     pluginManager.dispose();
     catalog.connections.close();

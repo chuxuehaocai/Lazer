@@ -20,6 +20,8 @@
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:lazer_nextgen/audio/native/lazer_audio_abi.dart';
@@ -28,6 +30,7 @@ import 'package:lazer_nextgen/audio/native/lazer_audio_library.dart';
 import 'package:lazer_nextgen/audio/native/lazer_audio_reader.dart';
 import 'package:lazer_nextgen/audio/native/lazer_audio_worker.dart';
 import 'package:lazer_nextgen/audio/native/lazer_stream_info.dart';
+import 'package:lazer_nextgen/audio/synthetic_wave_pcm.dart';
 import 'package:lazer_nextgen/state/hifi_settings.dart';
 
 int _failures = 0;
@@ -181,7 +184,9 @@ Future<void> main(List<String> arguments) async {
   final Pointer<LazerAudioSnapshot> snapshot = calloc<LazerAudioSnapshot>();
   final Pointer<LazerAudioStreamInfo> streamInfo =
       calloc<LazerAudioStreamInfo>();
+  final Pointer<Float> analysisSamples = calloc<Float>(2048);
   int? address;
+  File? generatedWave;
 
   /// Both helpers refresh the snapshot; reading the struct without another call
   /// would report whatever the previous sample left in it.
@@ -218,8 +223,34 @@ Future<void> main(List<String> arguments) async {
     await worker.call(LazerWorkerOp.setVolume, <Object?>[address, 0.4]);
 
     // ---- open a local file through the engine's own file reader -------------
-    final String wavPath = _fixture(arguments, 'tone441.wav');
-    _expectTrue('fixture exists', File(wavPath).existsSync(), wavPath);
+    final String? requestedFile = _argumentValue(arguments, '--file');
+    final String wavPath;
+    if (requestedFile != null) {
+      wavPath = requestedFile;
+    } else {
+      final File wave = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}lazer-native-synthetic-wave.wav',
+      );
+      generatedWave = wave;
+      await wave.writeAsBytes(
+        encodeSyntheticWave(
+          const SyntheticWaveSpec(
+            duration: Duration(seconds: 4),
+            sampleRate: 44100,
+            frequencyHz: 220,
+            harmonics: <double>[1.0, 0.45, 0.2],
+            amplitude: 0.65,
+          ),
+        ),
+        flush: true,
+      );
+      wavPath = wave.path;
+    }
+    _expectTrue(
+      'synthetic PCM16 WAV exists',
+      File(wavPath).existsSync(),
+      wavPath,
+    );
     final int openStatus =
         await worker.call(LazerWorkerOp.openFile, <Object?>[
               address,
@@ -255,6 +286,21 @@ Future<void> main(List<String> arguments) async {
 
       _expect('play', api.play(engine), lazerAudioOk);
       await Future<void>.delayed(const Duration(milliseconds: 900));
+      final int? readSamples = api.readSamples == null
+          ? null
+          : api.readSamples!(engine, analysisSamples, 2048);
+      double analysisPeak = 0;
+      if (readSamples != null && readSamples > 0) {
+        final Float32List values = analysisSamples.asTypedList(readSamples);
+        for (final double value in values) {
+          analysisPeak = math.max(analysisPeak, value.abs());
+        }
+      }
+      _expectTrue(
+        'post-DSP analysis PCM is published',
+        readSamples != null && readSamples > 0 && analysisPeak > 1e-5,
+        'count=${readSamples ?? 'unavailable'} peak=${analysisPeak.toStringAsFixed(6)}',
+      );
       final int playing = snapshotState();
       final int position = snapshotPosition();
       _expectTrue(
@@ -588,10 +634,17 @@ Future<void> main(List<String> arguments) async {
     await worker.call(LazerWorkerOp.destroy, <Object?>[address]);
     address = null;
   } finally {
+    final File? wave = generatedWave;
+    if (wave != null) {
+      try {
+        await wave.delete();
+      } catch (_) {}
+    }
     await worker.close();
     listener.close();
     calloc.free(snapshot);
     calloc.free(streamInfo);
+    calloc.free(analysisSamples);
     clock.stop();
   }
 
@@ -603,13 +656,16 @@ Future<void> main(List<String> arguments) async {
   exit(_failures == 0 ? 0 : 1);
 }
 
-/// `--file` overrides the first fixture; otherwise a generated tone is used.
+String? _argumentValue(List<String> arguments, String flag) {
+  final int index = arguments.indexOf(flag);
+  if (index < 0 || index + 1 >= arguments.length) return null;
+  return arguments[index + 1];
+}
+
+/// Returns a bundled fixture for smoke checks that need a second source.
 String _fixture(List<String> arguments, String name) {
-  for (int index = 0; index < arguments.length; index++) {
-    if (arguments[index] == '--file' && index + 1 < arguments.length) {
-      return arguments[index + 1];
-    }
-  }
+  final String? override = _argumentValue(arguments, '--file');
+  if (override != null) return override;
   return <String>[
     'build/native-audio/testdata',
     name,

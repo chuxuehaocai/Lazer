@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
+    <!-- In-app updates: the app downloads the next release itself and hands the
+         APK to the platform installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Android TV: the app runs on televisions and set-top boxes, but the
          same APK must stay installable on touch phones and tablets. Leanback
          is optional, and the touch screen is not required. -->
@@ -76,6 +79,18 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/play_count_widget_info" />
         </receiver>
+        <!-- Shares the downloaded update APK with the system installer. The
+             release is written into the app's own cache directory, so nothing
+             outside the sandbox is exposed. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

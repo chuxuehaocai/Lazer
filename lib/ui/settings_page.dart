@@ -1288,6 +1288,14 @@ class _SettingsOverview extends StatelessWidget {
                               unawaited(state.setIndependentPlayback(value)),
                         ),
                         _AppSwitchRow(
+                          key: const ValueKey('auto-resume-playback'),
+                          label: '启动后自动续播',
+                          subtitle: '打开应用后自动播放上次歌曲，并从保存的位置继续',
+                          value: state.autoResumePlayback,
+                          onChanged: (bool value) =>
+                              unawaited(state.setAutoResumePlayback(value)),
+                        ),
+                        _AppSwitchRow(
                           key: const ValueKey('skip-unavailable-songs'),
                           label: '自动跳过无法播放歌曲',
                           subtitle: '遇到 VIP 歌曲或服务器错误等无法播放时自动跳到下一首',
@@ -2029,6 +2037,18 @@ class _SettingsOverview extends StatelessWidget {
                     const WebEgressSettingsSection()
                   else
                     _NetworkProxySection(state: state),
+                  const _AppSectionLabel('应用更新'),
+                  AppleGroupedCard(
+                    margin: EdgeInsets.zero,
+                    child: _AppSwitchRow(
+                      key: const ValueKey('update-gh-proxy'),
+                      label: '通过 gh-proxy.com 下载更新',
+                      subtitle: '中国大陆网络更稳定；关闭后直接从 GitHub 下载',
+                      value: state.ghProxyEnabled,
+                      onChanged: (bool value) =>
+                          unawaited(state.setGhProxyEnabled(value)),
+                    ),
+                  ),
                 ],
                 if (show(_SettingsCategory.about)) ...[
                   const _AppSectionLabel('关于'),

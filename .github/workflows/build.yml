@@ -356,7 +356,7 @@ jobs:
 
   linux:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.target != 'ios' }}
-    name: Linux AppImage (${{ matrix.arch }})
+    name: Linux packages (${{ matrix.arch }})
     needs: check
     strategy:
       fail-fast: false
@@ -371,7 +371,9 @@ jobs:
             flutter_target: linux-arm64
             bundle_arch: arm64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # Two package formats are compressed and one of them is installed for a
+    # smoke test, on top of the FFmpeg and AppImage work this job already does.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -384,7 +386,7 @@ jobs:
             libmpv-dev libayatana-appindicator3-dev libgdk-pixbuf2.0-dev \
             librsvg2-dev patchelf file desktop-file-utils fuse libfuse2 nasm \
             libasound2-dev \
-            xvfb dbus-x11
+            xvfb dbus-x11 rpm
       - if: matrix.arch == 'x86_64'
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
@@ -482,6 +484,25 @@ jobs:
           cat build/appimage-smoke.log
           test "$result" -eq 124
           if grep -Eq 'Unhandled exception|error while loading shared libraries|Cannot find libmpv' build/appimage-smoke.log; then
+            exit 1
+          fi
+      - name: Build .deb and .rpm from the same bundle
+        run: bash ci/package-linux-packages.sh ${{ matrix.arch }}
+      - name: Check the installed .deb layout starts with a display and session bus
+        shell: bash
+        run: |
+          set +e
+          stage=$(mktemp -d)
+          dpkg-deb -x dist/Lazer-Linux-${{ matrix.arch }}.deb "$stage"
+          APPDIR="$stage/opt/lazer" \
+            timeout --signal=TERM 15s dbus-run-session -- xvfb-run -a \
+            "$stage/usr/bin/lazer_nextgen" > build/deb-smoke.log 2>&1
+          result=$?
+          set -e
+          cat build/deb-smoke.log
+          rm -rf -- "$stage"
+          test "$result" -eq 124
+          if grep -Eq 'Unhandled exception|error while loading shared libraries|Cannot find libmpv' build/deb-smoke.log; then
             exit 1
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -698,6 +719,42 @@ jobs:
               fi
             done
             echo "$zip carries the native engine"
+          done
+      - name: Verify the Linux packages carry the native engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          # Same gate as the archives above, applied to the packages that are
+          # installed rather than run from a single file. `rpm` is not part of
+          # the runner image, and `-q --list` only reads the header.
+          if ! command -v rpm > /dev/null; then
+            sudo apt-get update -y
+            sudo apt-get install -y --no-install-recommends rpm
+          fi
+          debs=(release-assets/Lazer-Linux-*/*.deb)
+          rpms=(release-assets/Lazer-Linux-*/*.rpm)
+          test "${#debs[@]}" -gt 0 || { echo "::error::no .deb was uploaded"; exit 1; }
+          test "${#rpms[@]}" -gt 0 || { echo "::error::no .rpm was uploaded"; exit 1; }
+          for deb in "${debs[@]}"; do
+            listing="$(dpkg-deb -c "$deb")"
+            for component in liblazer-audio.so liblazer-audio-bridge.so libmpv.so avcodec avformat avutil swresample; do
+              if ! grep -q -- "$component" <<< "$listing"; then
+                echo "::error::$deb carries no $component"
+                exit 1
+              fi
+            done
+            echo "$deb carries the native engine"
+          done
+          for package in "${rpms[@]}"; do
+            listing="$(rpm -qlp "$package")"
+            for component in liblazer-audio.so liblazer-audio-bridge.so libmpv.so avcodec avformat avutil swresample; do
+              if ! grep -q -- "$component" <<< "$listing"; then
+                echo "::error::$package carries no $component"
+                exit 1
+              fi
+            done
+            echo "$package carries the native engine"
           done
       - name: Verify release archives exclude FFmpeg source and notices
         run: python3 ci/verify-package-contents.py release-assets

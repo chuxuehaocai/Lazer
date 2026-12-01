@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- `Directory.systemTemp` on Android is the app cache directory, and the
+         updater writes its archives into `lazer-updates` below it. -->
+    <cache-path name="lazer_updates" path="lazer-updates/" />
+    <external-cache-path name="lazer_updates_external" path="lazer-updates/" />
+</paths>
