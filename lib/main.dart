@@ -33,6 +33,7 @@ import 'diagnostics/console_window.dart';
 import 'diagnostics/crash_dump.dart';
 import 'diagnostics/exception_policy.dart';
 import 'diagnostics/exception_dialog.dart';
+import 'diagnostics/playback_error_dialog.dart';
 import 'ui/shell.dart';
 import 'theme/apple_design.dart';
 import 'theme/adaptive_app_theme.dart';
@@ -96,7 +97,8 @@ void _installDebugPrintBridge() {
   debugPrint = (String? message, {int? wrapWidth}) {
     if (_isMutedLog(message)) return;
     AppLog.shared.record('[debugPrint] ${message ?? ""}');
-    Zone.root.run(() => previous(message, wrapWidth: wrapWidth));
+    final safe = message == null ? null : AppLog.redact(message);
+    Zone.root.run(() => previous(safe, wrapWidth: wrapWidth));
   };
 }
 
@@ -331,7 +333,7 @@ Future<void> main(List<String> args) async {
       print: (Zone self, ZoneDelegate parent, Zone zone, String line) {
         if (_isMutedLog(line)) return;
         AppLog.shared.record(line);
-        parent.print(self, line);
+        parent.print(self, AppLog.redact(line));
       },
     ),
   );
@@ -923,7 +925,11 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
                                 // Inline row; reserving it for the whole
                                 // Navigator would push both the logo and page
                                 // padding down a second time.
-                                child: child!,
+                                child: PlaybackErrorHost(
+                                  state: _state,
+                                  navigatorKey: _navigatorKey,
+                                  child: child!,
+                                ),
                               ),
                             ),
                           ),

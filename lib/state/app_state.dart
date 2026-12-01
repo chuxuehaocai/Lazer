@@ -13,6 +13,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../audio/audio_engine.dart';
 import '../audio/engine_factory.dart';
+import '../audio/playback_http.dart';
+import '../utils/media_requests.dart';
 import '../animation/apple_spring.dart';
 import '../audio/hifi_controller.dart';
 import '../cache/playback_cache.dart';
@@ -20,6 +22,7 @@ import '../cache/current_artwork.dart';
 import '../diagnostics/build_info.dart';
 import '../diagnostics/app_log.dart';
 import '../diagnostics/developer_console.dart';
+import '../diagnostics/playback_error.dart';
 import '../downloads/download_manager.dart';
 import '../interaction/app_haptics.dart';
 import '../data/audio_quality.dart';
@@ -65,6 +68,9 @@ import '../plugins/plugin_manifest.dart' show PluginException;
 import '../plugins/plugin_manager.dart';
 import '../plugins/plugin_market.dart';
 import '../platform/android_system_ui.dart';
+
+export '../diagnostics/playback_error.dart'
+    show PlaybackFailureEvent, PlaybackRetryKind;
 
 part 'music_platform_state.dart';
 part 'plugin_frontend_state.dart';
@@ -2481,7 +2487,49 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   List<MusicChart> discoveryCharts = const <MusicChart>[];
   bool discoveryChartsLoading = false;
   String? discoveryChartsError;
-  String? playbackError;
+
+  int _failureId = 0;
+  PlaybackFailureEvent? _playbackFailure;
+  String? _inlinePlaybackError;
+
+  /// Retained until acknowledged, including when playback fails before runApp.
+  PlaybackFailureEvent? get playbackFailure {
+    final event = _playbackFailure;
+    return !_presentationDisposed &&
+            event != null &&
+            event.sourceGeneration == _generation &&
+            event.trackId == current?.id
+        ? event
+        : null;
+  }
+
+  String? get playbackError => playbackFailure?.message ?? _inlinePlaybackError;
+
+  // Nonterminal feedback (e.g. Next at a station's tail) stays in the player.
+  set playbackError(String? value) {
+    _playbackFailure = null;
+    _inlinePlaybackError = value;
+  }
+
+  void _recordPlaybackFailure(
+    String message, {
+    int? httpStatus,
+    required PlaybackRetryKind retryKind,
+  }) {
+    final track = current;
+    if (track == null || _presentationDisposed) return;
+    _inlinePlaybackError = null;
+    _playbackFailure = PlaybackFailureEvent(
+      id: ++_failureId,
+      sourceGeneration: _generation,
+      trackId: track.id,
+      trackTitle: PlaybackFailureEvent.displayTitle(track.title),
+      message: message,
+      position: _position,
+      httpStatus: httpStatus,
+      retryKind: retryKind,
+    );
+  }
 
   /// Why this session is not on the native HiFi path, or null when it is.
   ///
@@ -2643,7 +2691,12 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     }
   }
 
-  void clearPlaybackError() {
+  void clearPlaybackError([PlaybackFailureEvent? expected]) {
+    if (_presentationDisposed ||
+        playbackError == null ||
+        (expected != null && !identical(expected, playbackFailure))) {
+      return;
+    }
     playbackError = null;
     notifyListeners();
   }
@@ -3257,10 +3310,9 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     final Duration? resumeAt = _position > Duration.zero ? _position : null;
     _playing = true;
     _ensureTicker();
+    // Keep the restored queue in place while trying its source and replacement.
+    unawaited(_startAudio(resumeAt: resumeAt, check: _SourceCheck.restore));
     notifyListeners();
-    // The restored queue is reopened without the listener pressing anything, so
-    // this load reports its failures quietly: see [_abandonAutoResume].
-    unawaited(_startAudio(resumeAt: resumeAt, autoResume: true));
   }
 
   Future<void> _restorePlaybackSnapshot(int initialQueueActivity) async {
@@ -4592,7 +4644,9 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     notifyListeners();
   }
 
-  void play() {
+  void play() => _play();
+
+  void _play({_SourceCheck check = _SourceCheck.none}) {
     AppLog.shared.event('playback', 'play', {'queue_index': _queueIndex});
     checkScheduledPause();
     if (current == null || _playing) return;
@@ -4602,7 +4656,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     if (_realActive) {
       unawaited(_resumeAudio());
     } else {
-      _openForPlayback();
+      _openForPlayback(check: check);
     }
     _schedulePlaybackSnapshot(immediate: true);
     notifyListeners();
@@ -4615,12 +4669,12 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   /// they were. Reopening at that position is what makes Play continue the song;
   /// opening at zero and letting the first tick overwrite the rail is the
   /// "pressing play restarts my track" report.
-  void _openForPlayback() {
+  void _openForPlayback({_SourceCheck check = _SourceCheck.none}) {
     playbackError = null;
     final Duration? resumeAt =
         _resumePositionOnOpen && _position > Duration.zero ? _position : null;
     _resumePositionOnOpen = false;
-    unawaited(_startAudio(resumeAt: resumeAt));
+    unawaited(_startAudio(resumeAt: resumeAt, check: check));
   }
 
   void pause() {
@@ -4677,8 +4731,9 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     playbackError = null;
     _playing = true;
     _ensureTicker();
+    final opening = _startAudio(resumeAt: _position, recovering: true);
     notifyListeners();
-    await _reopenOutput(_position, '播放中断，请重试。');
+    await opening;
   }
 
   void stop() {
@@ -4816,6 +4871,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       // The engine is still parked on the previous track while paused. Drop
       // the active marker so Play opens the newly selected track instead of
       // resuming the old source.
+      ++_generation;
       _realActive = false;
       _queueId = null;
       _resumePositionOnOpen = false;
@@ -5291,6 +5347,49 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     }
   }
 
+  /// A provider can return a cached signature that the CDN already rejects.
+  /// Cold restore and retries of a proven rejection share one bounded probe.
+  Future<String?> _resolveCheckedStream(
+    Track track,
+    bool Function() stillCurrent,
+    void Function(int) onRejected, {
+    required bool previouslyRejected,
+  }) async {
+    String? rejectedUrl;
+    Map<String, String>? rejectedHeaders;
+    for (var attempt = 0; attempt < 2 && stillCurrent(); attempt++) {
+      var usable = true;
+      final url = await _resolveTrackUrl(
+        track,
+        stillCurrent: () => usable && stillCurrent(),
+      );
+      if (!stillCurrent() || url == null) return null;
+      final uri = startupProbeUri(
+        url,
+        replacement: previouslyRejected || rejectedUrl != null,
+      );
+      if (uri == null) return url;
+      final headers = MediaRequestRules.playbackHeaders(url);
+      if (url == rejectedUrl && mapEquals(headers, rejectedHeaders)) {
+        usable = false;
+        return null;
+      }
+      final status = await playbackRejection(uri, headers);
+      if (!stillCurrent()) return null;
+      if (status == null) return url;
+      // The catalogue needn't start its deferred download of this URL either.
+      usable = false;
+      onRejected(status);
+      AppLog.shared.event('playback', 'auto_resume_source_rejected', {
+        'http_status': status,
+        'attempt': attempt + 1,
+      });
+      rejectedUrl = url;
+      rejectedHeaders = headers;
+    }
+    return null;
+  }
+
   static bool _retryableStreamResolve(Object error) {
     if (error is MusicGatewayException) {
       return !error.authenticationFailure &&
@@ -5313,12 +5412,12 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   Future<void> _startAudio({
     Duration? resumeAt,
     bool recovering = false,
-    bool autoResume = false,
+    _SourceCheck check = _SourceCheck.none,
   }) {
     final future = _startAudioImpl(
       resumeAt: resumeAt,
       recovering: recovering,
-      autoResume: autoResume,
+      check: check,
     );
     _audioOpening = future;
     unawaited(
@@ -5341,7 +5440,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     Duration? resumeAt,
     bool recovering = false,
     bool retrying = false,
-    bool autoResume = false,
+    _SourceCheck check = _SourceCheck.none,
   }) async {
     _sampleListening();
     ++_listeningRevision;
@@ -5358,70 +5457,104 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     });
     final int generation = ++_generation;
     _realActive = false;
+    if (resumeAt != null && resumeAt > Duration.zero) {
+      _position = resumeAt;
+      _resumePositionOnOpen = true;
+    }
     _clearQueuedNext();
     // A seek that was still being applied belonged to the previous source.
     _clearOptimisticSeek();
+    final checked = check != _SourceCheck.none;
+    bool stillCurrent() =>
+        generation == _generation &&
+        !_presentationDisposed &&
+        (!checked ||
+            (_playing &&
+                (check != _SourceCheck.restore || autoResumePlayback)));
+    bool cancelled() {
+      if (stillCurrent()) return false;
+      if (generation == _generation && !_presentationDisposed && checked) {
+        _parkCancelledOpen();
+      }
+      return true;
+    }
+
+    // Keep only the last definitive response, not the rejected URL/headers.
+    // A successful replacement discards this evidence along with this attempt.
+    int? rejectedStatus;
+    PlaybackRetryKind retryKind() =>
+        rejectedStatus != null || check == _SourceCheck.rejected
+        ? PlaybackRetryKind.rejectedSource
+        : PlaybackRetryKind.track;
     String? url;
     try {
-      url = await _resolveTrackUrl(
-        track,
-        stillCurrent: () => generation == _generation,
-      );
+      url = checked && engine != null && !networkSources.ownsTrackId(track.id)
+          ? await _resolveCheckedStream(
+              track,
+              stillCurrent,
+              (status) => rejectedStatus = status,
+              previouslyRejected: check == _SourceCheck.rejected,
+            )
+          : await _resolveTrackUrl(track, stillCurrent: stillCurrent);
     } catch (error) {
+      if (cancelled()) return;
       AppLog.shared.event('playback', 'resolve_failed', {
         'engine': engine?.runtimeType.toString(),
         'error': error.toString(),
       });
-      if (generation == _generation) {
-        // A dead session is not a property of this song. Skipping through the
-        // queue looking for one that plays turns "log in again" into a player
-        // that appears to jump tracks on its own.
-        if (autoResume) {
-          // The restored queue named a song, not a stream address: the plugin
-          // that answers for it may still be starting, so this first automatic
-          // open is asked to try again on its own — a visible error here is a
-          // player the listener has to repair by hand before anything plays.
-          _abandonAutoResume('resolve_failed');
-        } else if (error is MusicGatewayException &&
-            error.authenticationFailure) {
-          _failPlayback('登录已过期，请重新登录后重试。');
-        } else if (!_skipUnavailableTrack()) {
-          _failPlayback(_friendly(error));
-        }
-        unawaited(_loadLyrics());
-        unawaited(_loadCurrentArtwork());
+      // A dead session is not a property of this song. Nor should a cold
+      // restart silently walk away from the saved queue entry and playhead.
+      final expired =
+          error is MusicGatewayException && error.authenticationFailure;
+      if (checked || expired || !_skipUnavailableTrack()) {
+        final status = _httpStatusOf(error) ?? rejectedStatus;
+        final message = expired
+            ? '登录已过期，请重新登录后重试。'
+            : rejectedStatus != null || status == HttpStatus.forbidden
+            ? '播放源拒绝了请求，请重试。'
+            : error is ArgumentError
+            ? '音频加载失败，请重试。'
+            : _friendly(error);
+        _failPlayback(
+          message,
+          httpStatus: status,
+          stopEngine: !checked,
+          retryKind: retryKind(),
+        );
       }
+      unawaited(_loadLyrics());
+      unawaited(_loadCurrentArtwork());
       return;
     }
-    if (generation != _generation) return;
+    if (cancelled()) return;
     // Optional metadata runs on the same serial lane as the stream request, so
     // it is asked for only after that request has gone out: a lyric call that
     // slipped in first would make the song wait for it.
     unawaited(_loadLyrics());
     unawaited(_loadCurrentArtwork());
+    if (cancelled()) return; // Metadata listeners may have selected a new song.
     if (url == null || url.isEmpty) {
-      if (autoResume) {
-        _abandonAutoResume('empty_url');
-      } else if (!_skipUnavailableTrack()) {
-        _failPlayback('这首歌暂时无法播放，请换一首。');
+      if (checked || !_skipUnavailableTrack()) {
+        _failPlayback(
+          rejectedStatus != null ? '播放源拒绝了请求，请重试。' : '这首歌暂时无法播放，请换一首。',
+          httpStatus: rejectedStatus,
+          stopEngine: !checked,
+          retryKind: retryKind(),
+        );
       }
       return;
     }
     if (engine == null) {
-      if (autoResume) {
-        _abandonAutoResume('no_engine');
-      } else {
-        _failPlayback('当前设备没有可用的音频播放器。');
-      }
+      _failPlayback('当前设备没有可用的音频播放器。');
       return;
     }
     final QueueAudioEngine? queueEngine = _queueEngine;
     int? queueId;
     try {
       await _loadVolumePreferences();
-      if (generation != _generation) return;
+      if (cancelled()) return;
       await engine.setVolume(_volume);
-      if (generation != _generation || _presentationDisposed) return;
+      if (cancelled()) return;
       if (queueEngine != null) {
         try {
           queueId = await queueEngine.setQueue(<String>[url]);
@@ -5439,10 +5572,11 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       // Rapid next/previous presses supersede loads while the engine is still
       // opening the stream. Falling back to `setUrl` then would start a second
       // platform load alongside the newer one; just let it go.
-      if (generation != _generation) return;
+      if (cancelled()) return;
       if (queueId == null) await engine.setUrl(url);
-      if (generation != _generation) return;
+      if (cancelled()) return;
       await engine.setVolume(_volume);
+      if (cancelled()) return;
       if (resumeAt != null && resumeAt > Duration.zero) {
         bool reached = false;
         try {
@@ -5452,21 +5586,20 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
         } catch (_) {
           // A source that cannot seek still plays; only the position is lost.
         }
-        if (generation != _generation) return;
+        if (cancelled()) return;
         // Publishing a resume position the engine never took leaves the rail on a
         // place the decoder never reached, so the position follows the outcome.
         _position = reached ? resumeAt : Duration.zero;
       }
     } catch (error) {
+      if (cancelled()) return;
       AppLog.shared.event('playback', 'open_failed', {
         'engine': engine.runtimeType.toString(),
         'retrying': retrying,
         'error': error.toString(),
       });
       if (error is AudioOutputRefused) {
-        if (generation == _generation) {
-          _failPlayback('音频输出设置未能应用，请检查输出设备后重新打开歌曲。');
-        }
+        _failPlayback('音频输出设置未能应用，请检查输出设备后重新打开歌曲。');
         return;
       }
       // A loopback address was minted by the plugin that answered the resolve, so
@@ -5478,7 +5611,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
           _retryableStreamResolve(error) ||
           error is StateError ||
           isLoopbackStreamUrl(url);
-      if (generation == _generation && !retrying && retryable) {
+      if (_playing && !retrying && retryable) {
         // Opening a freshly resolved URL can still fail once when the CDN or
         // decoder is waking up from the background. Re-resolve and reopen one
         // time before turning that transient miss into a visible error.
@@ -5490,25 +5623,19 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
         if (error is! StateError) {
           await Future<void>.delayed(const Duration(milliseconds: 180));
         }
-        if (generation != _generation || _presentationDisposed) return;
+        if (cancelled() || !_playing) return;
         await _startAudioImpl(
           resumeAt: resumeAt,
           recovering: recovering,
           retrying: true,
-          autoResume: autoResume,
+          check: check,
         );
         return;
       }
-      if (generation == _generation) {
-        if (autoResume) {
-          _abandonAutoResume('open_failed');
-        } else {
-          _failPlayback('音频加载失败，请重试。');
-        }
-      }
+      _failPlayback('音频加载失败，请重试。', httpStatus: _httpStatusOf(error));
       return;
     }
-    if (generation != _generation) return;
+    if (cancelled()) return;
     _queueId = queueId;
     _realActive = true;
     _unavailableSkipCount = 0;
@@ -5817,6 +5944,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _realActive = false;
     playbackError = null;
     _position = resumeAt;
+    _resumePositionOnOpen = resumeAt > Duration.zero;
     if (isLoopbackStreamUrl(streamUrl)) {
       // The dead download was a plugin's own proxy address: reopening the same
       // string reopens a stream that no longer exists. Ask the provider for the
@@ -5824,13 +5952,12 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       unawaited(_recoverFailedStream('网络不佳，播放已中断。'));
       return;
     }
-    unawaited(() async {
-      if (!await _reloadStream(streamUrl) &&
-          _playing &&
-          !_presentationDisposed) {
-        _failPlayback('网络不佳，播放已中断。');
-      }
-    }());
+    unawaited(
+      _reloadStream(
+        streamUrl,
+        onFailure: (status) => _failPlayback('网络不佳，播放已中断。', httpStatus: status),
+      ),
+    );
   }
 
   /// Drops the stalled flag. [quiet] skips the notification when the caller is
@@ -5949,11 +6076,8 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       return;
     }
     if (url == null || url.isEmpty) return;
-    // A plugin-minted loopback address names a server that dies with the plugin
-    // session. Parking one in the engine's queue means the platform opens it
-    // minutes later — after the plugin restarted and handed out a new port — which
-    // is exactly the `Failed to open …/videoplayback` this was reported as. The
-    // boundary resolves the song again instead.
+    // A plugin's own loopback server can restart before the hand-off. Resolve
+    // that song at the boundary rather than prefetching a disposable address.
     final Track? queuedTrack = next < _queue.length ? _queue[next] : null;
     if (queuedTrack != null && _isPluginStreamUrl(queuedTrack, url)) return;
     // Some engines can cross the boundary before append's Future completes.
@@ -6277,8 +6401,11 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
         return;
       }
       await audioEngine!.setVolume(_volume);
+      if (_presentationDisposed || !_playing || generation != _generation) {
+        return;
+      }
       await audioEngine!.play();
-      if (_presentationDisposed) return;
+      if (_presentationDisposed || generation != _generation) return;
       // A pending native play may finish after the pause boundary.
       checkScheduledPause();
       if (!_playing) {
@@ -6295,7 +6422,9 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
         'engine': audioEngine?.runtimeType.toString(),
         'error': error.toString(),
       });
-      if (generation == _generation) _failPlayback('播放中断，请重试。');
+      if (generation == _generation) {
+        _failPlayback('播放中断，请重试。', httpStatus: _httpStatusOf(error));
+      }
     }
   }
 
@@ -6559,7 +6688,10 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   static const int _maxConsecutiveSkips = 12;
 
   bool _skipUnavailableTrack() {
-    if (!skipUnavailableSongs || audioEngine == null || _queue.length <= 1) {
+    if (!_playing ||
+        !skipUnavailableSongs ||
+        audioEngine == null ||
+        _queue.length <= 1) {
       return false;
     }
     if (_unavailableSkipCount >= _maxConsecutiveSkips ||
@@ -6580,24 +6712,16 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     return false;
   }
 
-  /// Ends an automatic restart of the restored queue without naming an error.
-  ///
-  /// A queue restored from the last launch names songs, not stream addresses. The
-  /// plugin that answers for those songs starts with the app, so at the moment
-  /// this load runs its server, port or account may not exist yet. Reporting that
-  /// first miss as a playback error turned a slow plugin start into a player the
-  /// listener had to repair by hand before anything would play again. Parking the
-  /// track at the restored position keeps the rail honest and leaves Play — or the
-  /// next track — to open it again; an explicit load keeps reporting its own
-  /// failures.
-  void _abandonAutoResume(String reason) {
-    AppLog.shared.event('playback', 'auto_resume_skipped', {'reason': reason});
+  /// An interrupted probe is a user decision, not a failed playback attempt.
+  void _parkCancelledOpen() {
+    AppLog.shared.event('playback', 'open_cancelled');
     _playing = false;
     _realActive = false;
     playbackError = null;
     _resumePositionOnOpen = _position > Duration.zero;
     _clearQueuedNext();
     _ticker?.cancel();
+    if (audioEngine?.active == true) unawaited(_stopFailedSource());
     _schedulePlaybackSnapshot(immediate: true);
     notifyListeners();
   }
@@ -6619,10 +6743,31 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     );
   }
 
-  void _failPlayback(String message) {
-    AppLog.shared.event('playback', 'failed', {'message': message});
-    // The engine may already be stopped on a terminal error. Keep only
-    // progress observed before the failure, never a final fabricated position.
+  static int? _httpStatusOf(Object error) => error is MusicGatewayException
+      ? error.httpStatus
+      : PlaybackFailureEvent.statusIn(error.toString());
+
+  void _failPlayback(
+    String message, {
+    int? httpStatus,
+    bool stopEngine = true,
+    PlaybackRetryKind retryKind = PlaybackRetryKind.track,
+  }) {
+    if (_presentationDisposed) return;
+    final report = _playing;
+    if (!report && !_realActive) {
+      // A paused open, or a second notification from an already failed source.
+      _resumePositionOnOpen = _position > Duration.zero;
+      return;
+    }
+    AppLog.shared.event('playback', 'failed', {
+      'message': message,
+      'http_status': ?httpStatus,
+    });
+    // Capture the clock (or a pending seek) before an engine stop resets it.
+    _position = precisePosition;
+    ++_generation;
+    _clearOptimisticSeek();
     ++_listeningRevision;
     _pendingListeningSeek = null;
     listeningStatistics.end();
@@ -6633,10 +6778,27 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _resumePositionOnOpen = _position > Duration.zero;
     _clearQueuedNext();
     _ticker?.cancel();
-    playbackError = message;
-    unawaited(audioEngine?.stop() ?? Future<void>.value());
+    if (report) {
+      _recordPlaybackFailure(
+        message,
+        httpStatus: httpStatus,
+        retryKind: retryKind,
+      );
+    }
+    if (stopEngine) unawaited(_stopFailedSource());
     _schedulePlaybackSnapshot(immediate: true);
     notifyListeners();
+  }
+
+  Future<void> _stopFailedSource() async {
+    try {
+      await audioEngine?.stop();
+    } catch (error) {
+      // A decoder that already tore itself down is not a second failure.
+      AppLog.shared.event('playback', 'stop_failed_source', {
+        'kind': error.runtimeType.toString(),
+      });
+    }
   }
 
   /// The engine failed after the source was loaded.
@@ -6646,13 +6808,19 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   /// A terminal failure also ends the HiFi promise for this session — the output
   /// that produced it is gone — so the path notice says so.
   void _onEngineFailure(AudioFailure failure) {
+    if (_presentationDisposed) return;
     AppLog.shared.event('playback', 'engine_failure', {
       'kind': failure.kind.name,
       'message': failure.message,
       'device_retries': _deviceRetries,
       'stream_retries': _streamRetries,
     });
-    final String message = failure.message;
+    final httpStatus = PlaybackFailureEvent.statusIn(failure.message);
+    final message = switch (failure.kind) {
+      AudioFailureKind.device => '音频输出设置未能应用，请检查输出设备后重新打开歌曲。',
+      AudioFailureKind.source || AudioFailureKind.decode => '音频加载失败，请重试。',
+      AudioFailureKind.unknown => '播放中断，请重试。',
+    };
     final bool pathChanged =
         hifiPathNotice == null && audioEngine is FailureReportingAudioEngine;
     if (pathChanged) {
@@ -6660,6 +6828,10 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     }
     if (!_realActive) {
       if (pathChanged) notifyListeners();
+      return;
+    }
+    if (!_playing) {
+      _failPlayback(message); // Release the dead output; a pause stays quiet.
       return;
     }
     // A lost output device is not a property of the source. The platform took the
@@ -6677,8 +6849,8 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       playbackError = null;
       _position = resumeAt;
       _resetStallClock();
+      unawaited(_startAudio(resumeAt: resumeAt, recovering: true));
       if (pathChanged) notifyListeners();
-      unawaited(_reopenOutput(resumeAt, message));
       return;
     }
     // A stream whose download died reaches the app here first: the reader
@@ -6696,14 +6868,16 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
         health.streamFailed &&
         _lastStreamUrl != null &&
         _streamRetries < maxStreamRetries) {
-      final int resumeAt = _position.inMilliseconds;
+      final resumeAt = precisePosition;
+      _streamRetries++;
       _finishPlaySession();
       _realActive = false;
       _clearQueuedNext();
       playbackError = null;
-      _position = Duration(milliseconds: resumeAt);
+      _position = resumeAt;
+      _resumePositionOnOpen = resumeAt > Duration.zero;
+      unawaited(_recoverFailedStream(message, httpStatus: httpStatus));
       if (pathChanged) notifyListeners();
-      unawaited(_recoverFailedStream(message));
       return;
     }
     // A download that died for good is a source problem, not a lost device or a
@@ -6712,32 +6886,18 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     if (health != null && health.streamFailed && _skipUnavailableTrack()) {
       return;
     }
-    _failPlayback(message);
-  }
-
-  /// Opens the output again after the platform reclaimed it, at [resumeAt].
-  ///
-  /// The load path is the same one a quality switch uses: the current track is
-  /// resolved again and the playhead is restored through the fresh open, so a
-  /// re-opened device never restarts the track from the beginning. [message] is
-  /// the device failure to report when the output still does not come up and the
-  /// listener still wants this track; a load that fails reports its own text, and
-  /// a track the listener replaced is left alone.
-  Future<void> _reopenOutput(Duration resumeAt, String message) async {
-    final String? targetId = current?.id;
-    await _startAudio(resumeAt: resumeAt, recovering: true);
-    if (_presentationDisposed || current?.id != targetId) return;
-    if (!_realActive && _playing) _failPlayback(message);
+    _failPlayback(message, httpStatus: httpStatus);
   }
 
   /// Reloads the current network source after its download died, resuming at the
-  /// position the listener was at. Gives up with the engine's own message when
-  /// the reload itself fails.
-  Future<void> _recoverFailedStream(String message) async {
+  /// position the listener was at. Reports only after the replacement fails.
+  Future<void> _recoverFailedStream(String message, {int? httpStatus}) async {
     final AudioEngine? engine = audioEngine;
     final Track? track = current;
     if (engine is! StreamingBufferHealthAudioEngine || track == null) {
-      if (!_skipUnavailableTrack()) _failPlayback(message);
+      if (!_skipUnavailableTrack()) {
+        _failPlayback(message, httpStatus: httpStatus);
+      }
       return;
     }
     final StreamingBufferHealthAudioEngine health =
@@ -6754,36 +6914,44 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       // hand out a fresh address.
       url = await _resolveTrackUrl(
         track,
-        stillCurrent: () => generation == _generation,
+        stillCurrent: () => generation == _generation && _playing,
       );
-    } catch (_) {
-      url = null;
+    } catch (error) {
+      httpStatus = _httpStatusOf(error) ?? httpStatus;
     }
-    if (generation != _generation) return;
-    final bool reloaded = url != null && url.isNotEmpty
-        ? await _reloadStream(url)
-        : false;
-    if (!reloaded && !_skipUnavailableTrack()) _failPlayback(message);
+    if (generation != _generation || !_playing) return;
+    void failed(int? status) {
+      if (!_skipUnavailableTrack()) {
+        _failPlayback(message, httpStatus: status ?? httpStatus);
+      }
+    }
+
+    if (url == null || url.isEmpty) {
+      failed(null);
+      return;
+    }
+    await _reloadStream(url, onFailure: failed);
   }
 
   /// Opens [url] again at the position the rail is showing, routing through the
-  /// queue engine the way the normal load path does.
-  ///
-  /// Returns false when the source could not be reopened (the caller decides
-  /// whether that is a terminal failure). A newer generation — a track change or
-  /// a stop — makes the result irrelevant and also reports true, so the caller
-  /// does not fail a track the listener already replaced.
-  Future<bool> _reloadStream(String url) async {
+  /// queue engine. Run [onFailure] only while this exact load owns the source.
+  Future<void> _reloadStream(
+    String url, {
+    required void Function(int?) onFailure,
+  }) async {
     final AudioEngine? engine = audioEngine;
-    if (engine == null) return false;
+    if (engine == null) {
+      onFailure(null);
+      return;
+    }
     final QueueAudioEngine? queueEngine = _queueEngine;
-    final int generation = ++_generation;
     // The position as the rail sees it: while a seek is being applied that is
     // the target. A source replaced at that moment stopped before it could
     // publish the new position, so resuming from the live value is what stops a
     // dead download from dropping the listener back to where the decode thread
     // had got to — which, right after a jump, is the beginning of the track.
     final Duration resume = precisePosition;
+    final int generation = ++_generation;
     // The reload is not a stall: the no-progress window starts again once the
     // replacement source is playing.
     _resetStallClock();
@@ -6797,10 +6965,11 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
           queueId = null;
         }
       }
-      if (generation != _generation) return true;
+      if (generation != _generation) return;
       if (queueId == null) await engine.setUrl(url);
-      if (generation != _generation) return true;
+      if (generation != _generation) return;
       await engine.setVolume(_volume);
+      if (generation != _generation) return;
       if (resume > Duration.zero) {
         try {
           // The replacement source starts its download from the beginning, so the
@@ -6810,17 +6979,18 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
           // A source that cannot seek still plays; only the position is lost.
         }
       }
-      if (generation != _generation) return true;
+      if (generation != _generation) return;
       _queueId = queueId;
       _realActive = true;
       _resumePositionOnOpen = false;
       _clearStreamStall(quiet: true);
       _clearOptimisticSeek();
       if (_playing) await _startWhenBuffered(generation, url);
-      return true;
     } catch (error) {
       debugPrint('Reloading the stream failed: $error');
-      return false;
+      if (generation == _generation && _playing && !_presentationDisposed) {
+        onFailure(_httpStatusOf(error));
+      }
     }
   }
 
@@ -6849,8 +7019,10 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
           if (generation != _generation || !_playing) return;
           _realActive = true;
           unawaited(_resumeAudio());
-        } catch (_) {
-          if (generation == _generation) _failPlayback('播放中断，请重试。');
+        } catch (error) {
+          if (generation == _generation) {
+            _failPlayback('播放中断，请重试。', httpStatus: _httpStatusOf(error));
+          }
         }
       }());
       _tickNotifier.pulse();
@@ -6875,25 +7047,36 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     notifyListeners();
   }
 
-  /// Re-attempts playback after a failure the listener can press on.
-  ///
-  /// A station that ran dry has no source left to resume, so it asks for
-  /// another batch; everything else reopens the track it failed on.
-  Future<void> retryPlayback() async {
-    if (playbackError == null) return;
-    playbackError = null;
-    notifyListeners();
-    if (current == null) return;
-    _playing = true;
-    _ensureTicker();
-    if (_station != null) {
-      await _advanceStationFromTail();
-      if (playbackError == null && !_realActive && current != null) {
-        await _startAudio();
-      }
+  /// A dialog acts only on the occurrence it displayed. A retry that fails on
+  /// the very same song is a new occurrence, not another target for that button.
+  Future<void> retryPlayback([PlaybackFailureEvent? expected]) async {
+    final failure = playbackFailure;
+    if (_presentationDisposed ||
+        current == null ||
+        playbackError == null ||
+        (expected != null && !identical(expected, failure))) {
       return;
     }
-    await _startAudio();
+    final stationTail = failure?.retryKind == PlaybackRetryKind.station;
+    if (_station != null && (failure == null || stationTail)) {
+      playbackError = null;
+      _playing = true;
+      _ensureTicker();
+      // The refill method checks the session, track and generation after await.
+      // On success _moveTo already owns the next open.
+      final refill = _advanceStationFromTail(retrying: stationTail);
+      notifyListeners();
+      await refill;
+      return;
+    }
+    // Only a source the upstream actually rejected needs verification on
+    // retry. All other Play commands keep their ordinary direct-open path.
+    _play(
+      check: failure?.retryKind == PlaybackRetryKind.rejectedSource
+          ? _SourceCheck.rejected
+          : _SourceCheck.none,
+    );
+    await _audioOpening;
   }
 
   void _ensureTicker() {
@@ -6914,6 +7097,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
           ..reset()
           ..start();
         _checkStreamStall();
+        if (!_playing || !_realActive || current?.id != t.id) return;
       }
       _position = position;
       _schedulePlaybackSnapshot();
@@ -7294,6 +7478,8 @@ class _LyricsSnapshot {
 }
 
 enum LoopMode { off, all, one }
+
+enum _SourceCheck { none, restore, rejected }
 
 /// One queued upload for the account's play record.
 enum _PlayLogKind { start, play }

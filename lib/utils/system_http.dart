@@ -43,6 +43,7 @@ class SystemHttpProxy {
   static ProxyMode _currentMode = defaultMode;
   static String? _customEndpoint;
   static SystemHttpProxy? _current;
+  static Future<SystemHttpProxy?>? _systemLookup;
   static DateTime? _checkedAt;
 
   /// Re-checked once a minute so starting the proxy after the app still works.
@@ -57,8 +58,8 @@ class SystemHttpProxy {
   /// Current user-configured proxy endpoint.
   static String get customEndpoint =>
       (_customEndpoint != null && _customEndpoint!.trim().isNotEmpty)
-          ? _customEndpoint!
-          : defaultEndpoint;
+      ? _customEndpoint!
+      : defaultEndpoint;
 
   /// Configure or update the active proxy mode and optional endpoint.
   static void setMode(
@@ -76,6 +77,7 @@ class SystemHttpProxy {
     } else {
       _current = null;
     }
+    _systemLookup = null;
     _checkedAt = null;
     if (mode == ProxyMode.system) {
       unawaited(resolve());
@@ -97,6 +99,14 @@ class SystemHttpProxy {
 
   /// Find-proxy callback suitable for [HttpClient.findProxy].
   static String currentFindProxyRule(Uri uri) {
+    // A gateway may really serve audio on this machine. A remote proxy's
+    // loopback is a different machine; never send a local stream there.
+    final host = uri.host;
+    if (host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        InternetAddress.tryParse(host)?.isLoopback == true) {
+      return 'DIRECT';
+    }
     switch (_currentMode) {
       case ProxyMode.direct:
         return 'DIRECT';
@@ -119,14 +129,24 @@ class SystemHttpProxy {
       case ProxyMode.system:
         final SystemHttpProxy? current = _current;
         if (current != null) return current;
+        final pending = _systemLookup;
+        if (pending != null) return pending;
         final DateTime? checkedAt = _checkedAt;
         if (checkedAt != null &&
             DateTime.now().difference(checkedAt) < _retryAfter) {
           return null;
         }
         _checkedAt = DateTime.now();
-        _current = _fromEnvironment() ?? await _fromWindowsRegistry();
-        return _current;
+        final environment = _fromEnvironment();
+        if (environment != null) return _current = environment;
+        final lookup = _systemLookup = _fromWindowsRegistry();
+        final resolved = await lookup;
+        // A settings change may have started a newer lookup in the meantime.
+        if (identical(_systemLookup, lookup)) {
+          _current = resolved;
+          _systemLookup = null;
+        }
+        return resolved;
     }
   }
 

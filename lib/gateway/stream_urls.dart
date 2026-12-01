@@ -1,15 +1,9 @@
 /// Addresses a gateway hands out for one playback session.
 ///
-/// A provider plugin may serve audio through its own loopback HTTP server (a
-/// `…:port/videoplayback` style proxy). Such an address belongs to the plugin
-/// process that minted it: the port and whatever token sits in the path are
-/// created when the plugin starts and are gone the moment it is disabled,
-/// restarted or reloaded. Treating it like a CDN link — remembering it for a
-/// recovery reload, or handing it to the engine as the successor of the current
-/// song — is what produced
-/// `Failed to open http://127.0.0.1:52741/videoplayback` right after start-up:
-/// the persisted queue was reopened through an address minted by a session that
-/// no longer existed.
+/// A provider's own loopback URL is valid only while its server is running.
+/// Check the URL returned by the gateway, not the one in an MPV error:
+/// just_audio also rewrites remote streams to loopback to forward HTTP headers.
+/// The persisted queue stores track IDs and metadata, not these stream URLs.
 library;
 
 /// Whether [url] points at a loopback HTTP server.

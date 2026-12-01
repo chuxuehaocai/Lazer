@@ -13,21 +13,56 @@ import '../widgets/spring_buttons.dart';
 import '../widgets/apple_ui.dart';
 import '../widgets/settings_detail.dart';
 import '../widgets/text_input_dialog.dart';
+import 'settings_search.dart';
 
 /// Renders the bounded settings controls registered by enabled Lua plugins.
 ///
 /// Lua supplies data only; this widget owns the Flutter controls and routes
 /// changes back through [PluginManager], so a plugin cannot construct widgets
 /// or reach application state directly.
-class LuaPluginSettingsSection extends StatelessWidget {
+class LuaPluginSettingsSection extends StatelessWidget
+    implements SettingsSearchSection {
   const LuaPluginSettingsSection({super.key, required this.state});
 
   final AppState state;
 
   @override
-  Widget build(BuildContext context) {
-    final settings = state.pluginManager.pluginSettings;
-    final pages = state.pluginManager.pluginPages;
+  Widget build(BuildContext context) => _groups(
+    context,
+    state.pluginManager.pluginSettings,
+    state.pluginManager.pluginPages,
+  );
+
+  @override
+  Widget? search(BuildContext context, SettingsSearchFilter filter) {
+    final settingsFilter = filter.within('插件设置');
+    final pagesFilter = filter.within('插件页面');
+    final settings = state.pluginManager.pluginSettings
+        .where(
+          (setting) => settingsFilter.matches([
+            setting.pluginName,
+            setting.title,
+            setting.subtitle,
+            for (final option in setting.options) option.label,
+          ]),
+        )
+        .toList();
+    final pages = state.pluginManager.pluginPages
+        .where(
+          (page) =>
+              pagesFilter.matches([page.pluginName, page.title, page.subtitle]),
+        )
+        .toList();
+    return settings.isEmpty && pages.isEmpty
+        ? null
+        : _groups(context, settings, pages);
+  }
+
+  Widget _groups(
+    BuildContext context,
+    List<LuaPluginSetting> settings,
+    List<LuaPluginPage> pages,
+  ) {
     if (settings.isEmpty && pages.isEmpty) return const SizedBox.shrink();
     final grouped = <String, List<LuaPluginSetting>>{};
     for (final setting in settings) {

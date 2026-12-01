@@ -115,7 +115,11 @@ starts the following song inside the last 200 ms of the current one and crosses
 the gains there, because waiting for the first decoder to stop and then opening
 the second leaves the device dry and the join is heard as a click.
 
-Settings → 播放 → 启动后自动续播 decides what the next launch does with the
+Use the search field at the top of Settings to find and change an option
+directly. For example, search for `续播` or `Resume playback` in English.
+The music search page uses the same themed field, but submits on Enter or the
+keyboard's Search action; Settings filters its own options as you type.
+Settings → 播放与滚动 → 启动后自动续播 decides what the next launch does with the
 queue it saved. On (the default) the app opens the last song where the listener
 left it, exactly as before; off restores the same queue, song and position but
 leaves playback paused until the listener presses play. The choice persists in

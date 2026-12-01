@@ -8,6 +8,7 @@ import 'package:lazer_nextgen/data/models.dart';
 import 'package:lazer_nextgen/state/app_state.dart';
 import 'package:lazer_nextgen/theme/apple_design.dart';
 import 'package:lazer_nextgen/ui/search_page.dart';
+import 'package:lazer_nextgen/ui/settings_page.dart';
 import 'package:lazer_nextgen/widgets/apple_ui.dart';
 import 'package:lazer_nextgen/widgets/capsule_navigation_bar.dart';
 import 'package:lazer_nextgen/widgets/playback_queue_view.dart';
@@ -93,9 +94,12 @@ Widget _host(
   double width = 600,
   double scale = 1,
   bool reduced = true,
+  Brightness brightness = Brightness.light,
 }) => MaterialApp(
   showSemanticsDebugger: false,
-  theme: buildAppleTheme().copyWith(platform: TargetPlatform.windows),
+  theme: buildAppleTheme(
+    brightness: brightness,
+  ).copyWith(platform: TargetPlatform.windows),
   home: MediaQuery(
     data: MediaQueryData(
       size: Size(width, 560),
@@ -123,6 +127,64 @@ Future<void> _submit(WidgetTester tester, String query) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'music and settings share the themed search field in $brightness',
+      (tester) async {
+        final state = _InteractionState();
+        addTearDown(state.dispose);
+        final shared = find.byType(AppleSearchField);
+        final field = find.descendant(
+          of: shared,
+          matching: find.byType(TextField),
+        );
+        final decorated = find.descendant(
+          of: shared,
+          matching: find.byType(InputDecorator),
+        );
+        await tester.pumpWidget(_host(_search(state), brightness: brightness));
+        await tester.pumpAndSettle();
+        final musicHeight = tester.getSize(field).height;
+        final music = tester.widget<InputDecorator>(decorated).decoration;
+        expect(music.hintText, '搜索歌曲、歌手或歌单');
+        await tester.enterText(field, 'song');
+        await tester.pump();
+        expect(
+          state.requests,
+          isEmpty,
+          reason: 'typing a catalogue query does not submit it',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pumpAndSettle();
+        expect(state.requests, ['song']);
+        await tester.tap(find.byTooltip('清除搜索'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+
+        await tester.pumpWidget(
+          _host(
+            AppSettingsPage(state: state, categorized: true),
+            brightness: brightness,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final settings = tester.widget<InputDecorator>(decorated).decoration;
+        expect(settings.hintText, '搜索设置');
+        expect(tester.getSize(field).height, musicHeight);
+        expect(settings.fillColor, music.fillColor);
+        expect(settings.enabledBorder, music.enabledBorder);
+        expect(settings.focusedBorder, music.focusedBorder);
+        expect(settings.contentPadding, music.contentPadding);
+        expect(
+          (settings.prefixIcon as Icon).icon,
+          (music.prefixIcon as Icon).icon,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets('search clear works without a custom callback', (tester) async {
     final controller = TextEditingController(text: 'something');
     addTearDown(controller.dispose);
@@ -130,7 +192,7 @@ void main() {
     await tester.pumpWidget(
       _host(AppleSearchField(controller: controller, onChanged: changes.add)),
     );
-    await tester.tap(find.byTooltip('清除'));
+    await tester.tap(find.byTooltip('清除搜索'));
     await tester.pump();
     expect(controller.text, isEmpty);
     expect(changes, ['']);
@@ -230,7 +292,7 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pump();
       expect(state.requests, ['pending']);
-      await tester.tap(find.byTooltip('清除'));
+      await tester.tap(find.byTooltip('清除搜索'));
       await tester.pump();
       pending.complete(SearchResults(tracks: [_track(99)]));
       await tester.pumpAndSettle();

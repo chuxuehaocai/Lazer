@@ -29,7 +29,11 @@ Future<void> _openCategory(WidgetTester tester, String label) async {
     of: find.text(label),
     matching: find.byType(AppleListTile),
   );
-  await tester.scrollUntilVisible(tile, 160);
+  await tester.scrollUntilVisible(
+    tile,
+    160,
+    scrollable: find.ancestor(of: tile, matching: find.byType(Scrollable)),
+  );
   await tester.tap(tile);
   await tester.pumpAndSettle();
 }

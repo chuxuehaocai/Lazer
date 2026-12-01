@@ -7,7 +7,7 @@ library;
 import 'dart:math' as math;
 import 'dart:ui' show Size;
 
-import 'package:flutter/foundation.dart' show TargetPlatform;
+import 'package:flutter/foundation.dart' show TargetPlatform, kIsWeb;
 
 /// Window width below which the shell normally switches to its compact
 /// (phone) presentation: bottom tab bar, floating transport, pushed details.
@@ -45,7 +45,9 @@ const double kBottomBarBlurDefault = 14;
 /// -1 disables the budget. Other values are clamped to the supported range.
 const int kLuaVmInstructionLimitUnlimited = -1;
 const int kLuaVmInstructionLimitMin = 10000;
-const int kLuaVmInstructionLimitMax = 0x7FFFFFFFFFFFFFFF;
+// JavaScript settings values must round-trip as exact integers; the native VM
+// keeps its full signed 64-bit budget. The separate -1 sentinel is unchanged.
+const int kLuaVmInstructionLimitMax = kIsWeb ? 0x1FFFFFFFFFFFFF : (-1 >>> 1);
 const int kLuaVmInstructionLimitDefault = 250000;
 
 int normalizeLuaVmInstructionLimit(int value) {

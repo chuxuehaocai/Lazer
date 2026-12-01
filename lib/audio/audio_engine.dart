@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 
+import 'playback_http.dart';
+
 /// Optional engine capability: how far the current source has buffered.
 ///
 /// Kept separate from [AudioEngine] so engines that cannot answer (and the
@@ -615,9 +617,12 @@ class JustAudioEngine
           if (uri.scheme == 'file') {
             await _player.setFilePath(uri.toFilePath()).timeout(_openTimeout);
           } else {
-            await _player
-                .setUrl(url, headers: MediaRequestRules.headers(url))
-                .timeout(_openTimeout);
+            await withPlaybackHttp(
+              () => _player.setUrl(
+                url,
+                headers: MediaRequestRules.playbackHeaders(url),
+              ),
+            ).timeout(_openTimeout);
           }
         } on TimeoutException {
           _streamFailure = true;
@@ -675,14 +680,14 @@ class JustAudioEngine
             for (final String url in sources)
               AudioSource.uri(
                 Uri.parse(url),
-                headers: MediaRequestRules.headers(url),
+                headers: MediaRequestRules.playbackHeaders(url),
               ),
           ],
         );
         try {
-          await _player
-              .setAudioSource(source, initialIndex: index)
-              .timeout(_openTimeout);
+          await withPlaybackHttp(
+            () => _player.setAudioSource(source, initialIndex: index),
+          ).timeout(_openTimeout);
         } on TimeoutException {
           _streamFailure = true;
           rethrow;
@@ -716,10 +721,12 @@ class JustAudioEngine
       if (_disposed || generation != _generation || queueId != _queueId) {
         return false;
       }
-      await queue.add(
-        AudioSource.uri(
-          Uri.parse(url),
-          headers: MediaRequestRules.headers(url),
+      await withPlaybackHttp(
+        () => queue.add(
+          AudioSource.uri(
+            Uri.parse(url),
+            headers: MediaRequestRules.playbackHeaders(url),
+          ),
         ),
       );
       if (_disposed ||

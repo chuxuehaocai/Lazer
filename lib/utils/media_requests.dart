@@ -142,10 +142,16 @@ class MediaRequestRules {
   }
 
   static Map<String, String> headers(String url) => {
-    'User-Agent': 'Lazer/2.0',
-    ...Map<String, String>.from(
-      rule(Uri.parse(url))?['headers'] as Map? ?? const {},
-    ),
-    ...?_streams[url],
+    'user-agent': 'Lazer/2.0',
+    // Host rules are normalized at registration; per-stream hints take
+    // precedence regardless of how the provider capitalized their names.
+    ...?rule(Uri.parse(url))?['headers'] as Map<String, String>?,
+    for (final entry in (_streams[url] ?? const <String, String>{}).entries)
+      entry.key.toLowerCase(): entry.value,
   };
+
+  /// A provider may suggest `Range: bytes=0-` for downloads. During playback
+  /// the decoder owns that header, particularly on seeks or queue restore.
+  static Map<String, String> playbackHeaders(String url) =>
+      headers(url)..remove('range');
 }

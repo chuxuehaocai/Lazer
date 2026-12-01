@@ -32,6 +32,19 @@ expects; otherwise the app uses the platform engine. The launch decision
 and capabilities. The player transport has no standing path banner. This keeps
 Android, iOS, and desktop builds without a DSD-capable FFmpeg working.
 
+On this fallback, an MPV error mentioning `127.0.0.1:<port>/videoplayback`
+can refer to `just_audio`'s local HTTP header relay, not to a plugin server.
+The relay uses the app's proxy setting and the provider's per-source headers;
+the decoder sets the byte range when seeking. During automatic queue resume,
+expiring HTTP links are checked with a one-byte GET. An upstream 401, 403, 404
+or 410 triggers one new resolve. If the provider returns the same rejected
+request, or its replacement is also rejected, the track stays paused at the
+saved position. A playback error dialog shows the track, the reason and the
+HTTP status when known. Retry reopens the track at its saved position; Close
+leaves it paused. A successful automatic recovery does not interrupt the UI.
+The status is also recorded in `[playback] auto_resume_source_rejected`.
+Manual Play and local files do not need this probe.
+
 ```
 AppState ──► AudioEngine ──► NativeAudioEngine ──► LazerAudioWorker (isolate)
                 │                   │                      │

@@ -174,7 +174,7 @@ void main() {
     state.pause();
   });
 
-  test('a restored queue that cannot resolve starts idle instead of failing', () async {
+  test('a terminal restore failure reports the track and preserves the queue', () async {
     final catalog = _Catalog(failResolve: true);
     final library = _Library();
     final store = PlaybackQueueStore(
@@ -188,6 +188,7 @@ void main() {
     );
     final state = AppState(
       catalog: catalog,
+      audioEngine: _Engine(),
       localLibrary: library,
       queueStore: store,
     );
@@ -205,11 +206,9 @@ void main() {
     expect(state.current?.id, '11');
     expect(state.queue.map((Track track) => track.id), <String>['11']);
     expect(state.playing, isFalse);
-    expect(
-      state.playbackError,
-      isNull,
-      reason: 'an automatic restart must not paint a playback error',
-    );
+    expect(state.position, Duration.zero);
+    expect(state.playbackFailure?.trackId, '11');
+    expect(state.playbackError, isNotNull);
     expect(catalog.resolves, greaterThan(0));
   });
 }

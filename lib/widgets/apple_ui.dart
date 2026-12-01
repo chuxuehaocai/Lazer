@@ -513,12 +513,8 @@ class AppleEmptyState extends StatelessWidget {
   }
 }
 
-/// The shell's search input: Material 3's stock [SearchBar], nothing else.
-///
-/// No custom fill, border or icon tint — the bar takes its shape, color,
-/// elevation, focus overlay and text field straight from the Material theme,
-/// so it matches any `searchBarTheme` the app installs. The toolbar and the
-/// mobile search row only decide how wide and tall it is.
+/// Search input shared by the catalogue and Settings. The active skin's
+/// input decoration supplies the fill, corners and focus border for both.
 class AppleSearchField extends StatefulWidget {
   const AppleSearchField({
     super.key,
@@ -527,8 +523,9 @@ class AppleSearchField extends StatefulWidget {
     this.onSubmitted,
     this.hintText,
     this.onClear,
+    this.clearButtonKey,
     this.autofocus = false,
-    this.height = 56,
+    this.height,
     this.textInputAction = TextInputAction.search,
   });
 
@@ -539,10 +536,11 @@ class AppleSearchField extends StatefulWidget {
   final ValueChanged<String>? onSubmitted;
   final String? hintText;
   final VoidCallback? onClear;
+  final Key? clearButtonKey;
   final bool autofocus;
 
-  /// How tall the bar draws. 56 is Material's own search bar height.
-  final double height;
+  /// Optional minimum height for an album toolbar or a ten-foot TV layout.
+  final double? height;
   final TextInputAction textInputAction;
 
   @override
@@ -604,55 +602,30 @@ class _AppleSearchFieldState extends State<AppleSearchField> {
 
   @override
   Widget build(BuildContext context) {
-    final height = (MediaQuery.textScalerOf(context).scale(16) * 1.4 + 20)
-        .clamp(widget.height, double.infinity);
     return TvFocusHighlight(
-      child: SizedBox(
-        height: height,
-        child: SearchBar(
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: widget.controller,
+        builder: (context, value, _) => TextField(
           focusNode: _focusNode,
           controller: widget.controller,
+          autofocus: widget.autofocus,
           onChanged: widget.onChanged,
           onSubmitted: widget.onSubmitted,
-          hintText: context.tr(widget.hintText ?? '搜索歌曲、歌手或歌单'),
-          autoFocus: widget.autofocus,
-          // A search field, not a button: no elevation, no shadow and no hover
-          // wash. Users who want it will click it.
-          elevation: const WidgetStatePropertyAll<double>(0),
-          shadowColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
-          surfaceTintColor: const WidgetStatePropertyAll<Color>(
-            Colors.transparent,
-          ),
-          overlayColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
           textInputAction: widget.textInputAction,
-          leading: const Icon(Icons.search),
-          // A rounded rectangle rather than Material's default stadium: the bar
-          // spans the page width, so a pill would read as a button.
-          shape: const WidgetStatePropertyAll<OutlinedBorder>(
-            RoundedRectangleBorder(
-              borderRadius: BorderRadius.all(Radius.circular(12)),
-            ),
-          ),
-          trailing: <Widget>[
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: widget.controller,
-              builder: (BuildContext context, TextEditingValue value, _) =>
-                  value.text.isEmpty
-                  ? const SizedBox.shrink()
-                  : IconButton(
-                      tooltip: context.tr('清除'),
-                      onPressed: _clear,
-                      icon: const Icon(Icons.close),
-                    ),
-            ),
-          ],
-          // Stock Material reserves 360 px of width; here the toolbar and the
-          // mobile row own the width, and the bar fills whatever they give it.
-          constraints: BoxConstraints(
-            minWidth: 0,
-            maxWidth: double.infinity,
-            minHeight: height,
-            maxHeight: height,
+          decoration: InputDecoration(
+            constraints: widget.height == null
+                ? null
+                : BoxConstraints(minHeight: widget.height!),
+            prefixIcon: const Icon(Icons.search_rounded),
+            hintText: context.tr(widget.hintText ?? '搜索歌曲、歌手或歌单'),
+            suffixIcon: value.text.isEmpty
+                ? null
+                : IconButton(
+                    key: widget.clearButtonKey,
+                    tooltip: context.tr('清除搜索'),
+                    icon: const Icon(Icons.clear_rounded),
+                    onPressed: _clear,
+                  ),
           ),
         ),
       ),

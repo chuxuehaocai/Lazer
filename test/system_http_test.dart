@@ -62,6 +62,26 @@ void main() {
       expect(SystemHttpProxy.currentFindProxyRule(uri), 'PROXY 127.0.0.1:7890');
     });
 
+    test('a configured proxy is only used for non-loopback media', () {
+      SystemHttpProxy.setMode(
+        ProxyMode.custom,
+        endpoint: 'http://127.0.0.1:7890',
+      );
+      for (final host in ['localhost', 'music.localhost', '127.0.0.2', '::1']) {
+        expect(
+          SystemHttpProxy.currentFindProxyRule(
+            Uri.http(host == '::1' ? '[$host]:12345' : '$host:12345', '/audio'),
+          ),
+          'DIRECT',
+          reason: host,
+        );
+      }
+      expect(
+        SystemHttpProxy.currentFindProxyRule(Uri.https('127.media.test', '/a')),
+        'PROXY 127.0.0.1:7890',
+      );
+    });
+
     test('custom mode supports SOCKS5 endpoints', () {
       SystemHttpProxy.setMode(
         ProxyMode.custom,
@@ -75,10 +95,7 @@ void main() {
 
     test('custom mode falls back to default endpoint on empty string', () {
       SystemHttpProxy.setMode(ProxyMode.custom, endpoint: '  ');
-      expect(
-        SystemHttpProxy.currentFindProxyRule(uri),
-        'PROXY 127.0.0.1:7890',
-      );
+      expect(SystemHttpProxy.currentFindProxyRule(uri), 'PROXY 127.0.0.1:7890');
     });
 
     test('system mode uses cached or resolved system rules', () {
@@ -87,10 +104,7 @@ void main() {
         initialSystemRules: 'PROXY 127.0.0.1:8888',
       );
       expect(SystemHttpProxy.currentMode, ProxyMode.system);
-      expect(
-        SystemHttpProxy.currentFindProxyRule(uri),
-        'PROXY 127.0.0.1:8888',
-      );
+      expect(SystemHttpProxy.currentFindProxyRule(uri), 'PROXY 127.0.0.1:8888');
     });
   });
 }

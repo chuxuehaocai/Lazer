@@ -61,6 +61,9 @@ import 'custom_image_backdrop.dart';
 import 'web_egress_settings.dart';
 import '../theme/shape_scale.dart';
 import '../theme/lazer_theme.dart';
+import 'settings_search.dart';
+
+part 'settings_search_surface.dart';
 
 // Preferences may have been restored from another platform. Keep a portable
 // theme fallback selected rather than an unavailable dropdown entry.
@@ -125,9 +128,15 @@ String _partSuffix(CornerSource source) => switch (source) {
 /// （`canPop()` 为 false），[SettingsDetailScaffold.topInsetOf] 对它答 0，
 /// 大标题就会从胶囊底下钻出来。这里按胶囊底边兜底：内容从胶囊下面 12 px 开始。
 /// 经典标题栏本来就有自己的一条横带，不加任何额外空隙。
-double _settingsBodyTopPadding(BuildContext context, double bodyTopInset) {
+double _settingsBodyTopPadding(
+  BuildContext context,
+  double bodyTopInset, {
+  bool atRoot = false,
+}) {
   final double base =
-      8 + bodyTopInset + SettingsDetailScaffold.topInsetOf(context);
+      8 +
+      bodyTopInset +
+      (atRoot ? 0 : SettingsDetailScaffold.topInsetOf(context));
   final bool inline = WindowChromeScope.maybeLayoutOf(context)?.inline == true;
   if (!inline) return base;
   final double belowCapsule = kWindowChromeHeight + 12;
@@ -185,19 +194,13 @@ class AppSettingsPage extends StatelessWidget {
       MediaQuery.sizeOf(context).width,
       layoutStyle: state.layoutStyle,
     ),
-    child: categorized
-        ? _SettingsCategoryHome(
-            state: state,
-            topInset: topInset,
-            onOpenLocalMusic: onOpenLocalMusic,
-            backgroundImagePicker: backgroundImagePicker,
-          )
-        : _SettingsOverview(
-            state: state,
-            topInset: topInset,
-            onOpenLocalMusic: onOpenLocalMusic,
-            backgroundImagePicker: backgroundImagePicker,
-          ),
+    child: _SettingsOverview(
+      state: state,
+      topInset: topInset,
+      categorized: categorized,
+      onOpenLocalMusic: onOpenLocalMusic,
+      backgroundImagePicker: backgroundImagePicker,
+    ),
   );
 }
 
@@ -259,13 +262,11 @@ extension _SettingsCategoryLabels on _SettingsCategory {
 class _SettingsCategoryHome extends StatelessWidget {
   const _SettingsCategoryHome({
     required this.state,
-    this.topInset = 0,
     this.onOpenLocalMusic,
     this.backgroundImagePicker,
   });
 
   final AppState state;
-  final double topInset;
   final VoidCallback? onOpenLocalMusic;
   final Future<String?> Function()? backgroundImagePicker;
 
@@ -290,101 +291,78 @@ class _SettingsCategoryHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppleSemanticColors apple = AppleSemanticColors.of(context);
-    final double inset = pageInset(context);
     final bool compact = compactBrowsePresentation(context);
-    final double bodyTopInset = _settingsTopInset(context, topInset);
-    return Center(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: compact ? 760 : 980),
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            inset,
-            _settingsBodyTopPadding(context, bodyTopInset),
-            inset,
-            36 + MediaQuery.paddingOf(context).bottom,
-          ),
-          children: <Widget>[
-            ApplePageTitle(
-              title: '设置',
-              subtitle: compact ? '按分类整理常用选项，减少滚动和查找。' : null,
-              padding: const EdgeInsets.fromLTRB(0, 12, 0, 20),
-            ),
-            LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints constraints) {
-                final bool twoColumns = constraints.maxWidth >= 560;
-                final double width = twoColumns
-                    ? (constraints.maxWidth - 12) / 2
-                    : constraints.maxWidth;
-                return Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: <Widget>[
-                    for (final _SettingsCategory category
-                        in _SettingsCategory.values)
-                      // 关于 gets its own full-width row below the grid: the
-                      // category count is odd, so leaving it here would pair it
-                      // with empty space and turn a readable list into a ragged
-                      // last row.
-                      if (category != _SettingsCategory.about)
-                        SizedBox(
-                          width: width,
-                          child: AppleGroupedCard(
-                            margin: EdgeInsets.zero,
-                            child: TvFocusHighlight(
-                              borderRadius: BorderRadius.circular(
-                                12 * AppleShape.scaleOf(context),
-                              ),
-                              child: AppleListTile(
-                                minHeight: compact
-                                    ? (twoColumns ? 88 : 76)
-                                    : (twoColumns ? 96 : 80),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 12,
-                                ),
-                                leading: AppleIconTile(
-                                  icon: category.icon,
-                                  color: apple.accent,
-                                ),
-                                title: context.tr(category.label),
-                                subtitle: context.tr(category.detail),
-                                trailing: const Icon(
-                                  Icons.chevron_right_rounded,
-                                ),
-                                onTap: () => _open(context, category),
-                              ),
+    return Column(
+      children: <Widget>[
+        LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final bool twoColumns = constraints.maxWidth >= 560;
+            final double width = twoColumns
+                ? (constraints.maxWidth - 12) / 2
+                : constraints.maxWidth;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: <Widget>[
+                for (final _SettingsCategory category
+                    in _SettingsCategory.values)
+                  // 关于 gets its own full-width row below the grid: the
+                  // category count is odd, so leaving it here would pair it
+                  // with empty space and turn a readable list into a ragged
+                  // last row.
+                  if (category != _SettingsCategory.about)
+                    SizedBox(
+                      width: width,
+                      child: AppleGroupedCard(
+                        margin: EdgeInsets.zero,
+                        child: TvFocusHighlight(
+                          borderRadius: BorderRadius.circular(
+                            12 * AppleShape.scaleOf(context),
+                          ),
+                          child: AppleListTile(
+                            minHeight: compact
+                                ? (twoColumns ? 88 : 76)
+                                : (twoColumns ? 96 : 80),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
                             ),
+                            leading: AppleIconTile(
+                              icon: category.icon,
+                              color: apple.accent,
+                            ),
+                            title: context.tr(category.label),
+                            subtitle: context.tr(category.detail),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => _open(context, category),
                           ),
                         ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 14),
-            // The grid above holds the eight browsing categories; 关于 takes the
-            // full card width so it reads as the page's closing row.
-            AppleGroupedCard(
-              margin: EdgeInsets.zero,
-              child: AppleListTile(
-                key: const ValueKey('open-about-lazer'),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                minHeight: 72,
-                leading: AppleIconTile(
-                  icon: _SettingsCategory.about.icon,
-                  color: apple.accent,
-                ),
-                title: context.tr(_SettingsCategory.about.label),
-                subtitle: context.tr(_SettingsCategory.about.detail),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => _open(context, _SettingsCategory.about),
-              ),
-            ),
-          ],
+                      ),
+                    ),
+              ],
+            );
+          },
         ),
-      ),
+        const SizedBox(height: 14),
+        // The grid above holds the eight browsing categories; 关于 takes the
+        // full card width so it reads as the page's closing row.
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: AppleListTile(
+            key: const ValueKey('open-about-lazer'),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            minHeight: 72,
+            leading: AppleIconTile(
+              icon: _SettingsCategory.about.icon,
+              color: apple.accent,
+            ),
+            title: context.tr(_SettingsCategory.about.label),
+            subtitle: context.tr(_SettingsCategory.about.detail),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => _open(context, _SettingsCategory.about),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -418,27 +396,29 @@ class _SettingsOverview extends StatelessWidget {
   const _SettingsOverview({
     this.category,
     required this.state,
+    this.categorized = false,
     this.topInset = 0,
     this.onOpenLocalMusic,
     this.backgroundImagePicker,
   });
   final _SettingsCategory? category;
+  final bool categorized;
   final AppState state;
   final double topInset;
   final VoidCallback? onOpenLocalMusic;
   final Future<String?> Function()? backgroundImagePicker;
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    // Category pages can be pushed as their own route on compact layouts.
-    // That route is not inside the shell's rebuild, so without listening here
-    // a slider, button or dropdown updated the state but the visible row kept
-    // the value it was built with.
-    animation: state,
-    builder: (BuildContext context, Widget? _) => _buildBody(context),
+  Widget build(BuildContext context) => _SettingsSearchSurface(
+    overview: this,
+    categoryHome: _SettingsCategoryHome(
+      state: state,
+      onOpenLocalMusic: onOpenLocalMusic,
+      backgroundImagePicker: backgroundImagePicker,
+    ),
   );
 
-  Widget _buildBody(BuildContext context) {
+  List<Widget> _items(BuildContext context, _SettingsCategory? category) {
     final ThemeData theme = Theme.of(context);
     final AppleSemanticColors apple = AppleSemanticColors.of(context);
     final double minScale = UiMetrics.minScaleOf(context);
@@ -448,1705 +428,1548 @@ class _SettingsOverview extends StatelessWidget {
     final frameBudget =
         1000 /
         (displayRefresh.isFinite && displayRefresh > 0 ? displayRefresh : 60);
-    final double inset = pageInset(context);
-    final double bodyTopInset = _settingsTopInset(context, topInset);
     bool show(_SettingsCategory value) => category == null || category == value;
     // The desktop player bar already has a volume control; the phone layout has
     // no persistent transport, so settings is the only place to reach it. Keyed
     // to the layout rather than the platform so a narrow desktop window shows
     // the same row it would on a phone.
     final bool showAppVolume = compactBrowsePresentation(context);
-    final String pageTitle = category?.label ?? '设置';
-    final String pageSubtitle = category?.detail ?? '外观、界面和账户。'; // i18n:key
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
-        child: ListView(
-          key: const PageStorageKey('settings-overview-scroll'),
-          padding: EdgeInsets.fromLTRB(
-            inset,
-            _settingsBodyTopPadding(context, bodyTopInset),
-            inset,
-            36 + MediaQuery.paddingOf(context).bottom,
-          ),
-          children: <Widget>[
-            Column(
-              children: <Widget>[
-                ApplePageTitle(
-                  title: pageTitle,
-                  subtitle: pageSubtitle,
-                  padding: EdgeInsets.fromLTRB(0, 12, 0, 20),
+    return <Widget>[
+      if (show(_SettingsCategory.interface)) ...[
+        const _AppSectionLabel('界面'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              settingsSearchTile(
+                context,
+                key: const ValueKey('open-font-settings'),
+                title: '字体自定义', // i18n:key
+                subtitle: '选择 MiSans、系统或导入字体，调节文字与歌词大小和粗细', // i18n:key
+                keywords: const ['OTF', 'TTF'],
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => SettingsDetailHost.open(
+                  context,
+                  page: (_) => FontSettingsPage(state: state),
+                  view: (_) => FontSettingsView(state: state),
                 ),
-                if (show(_SettingsCategory.interface)) ...[
-                  const _AppSectionLabel('界面'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        AppleListTile(
-                          padding: SettingsSpacing.rowPadding,
-                          minHeight: SettingsSpacing.rowMinHeight,
-                          key: const ValueKey('open-font-settings'),
-                          title: context.tr('字体自定义'),
-                          subtitle: context.tr(
-                            '选择 MiSans、系统或导入字体，调节文字与歌词大小和粗细',
+              ),
+              _AppSettingRow(
+                label: '配色',
+                subtitle: state.paletteMode.detail,
+                trailing: SettingsChoice<AppPaletteMode>(
+                  key: ValueKey<AppPaletteMode>(state.paletteMode),
+                  value: state.paletteMode,
+                  items: <DropdownMenuItem<AppPaletteMode>>[
+                    for (final AppPaletteMode mode in AppPaletteMode.values)
+                      DropdownMenuItem<AppPaletteMode>(
+                        value: mode,
+                        child: TrText(mode.label),
+                      ),
+                  ],
+                  onChanged: (AppPaletteMode? value) {
+                    if (value == null) return;
+                    unawaited(state.setAppPalette(value));
+                    if (value == AppPaletteMode.custom &&
+                        state.accentColor == null) {
+                      unawaited(_pickAppAccent(context, state));
+                    }
+                  },
+                ),
+              ),
+              if (state.paletteMode == AppPaletteMode.custom)
+                _AppSettingRow(
+                  label: '强调色',
+                  subtitle: '点按色块挑选主题强调色',
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        _accentHex(state.accentColor ?? AppleColors.musicRed),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: apple.secondaryLabel,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      _AppAccentSwatch(
+                        key: const ValueKey('accent-swatch'),
+                        color: state.accentColor ?? AppleColors.musicRed,
+                        onTap: () => unawaited(_pickAppAccent(context, state)),
+                      ),
+                    ],
+                  ),
+                ),
+              _AppSettingRow(
+                key: const ValueKey('layout-style-setting'),
+                label: '布局样式',
+                subtitle: state.layoutStyle.detail,
+                trailing: SettingsChoice<AppLayoutStyle>(
+                  key: ValueKey<AppLayoutStyle>(state.layoutStyle),
+                  value: state.layoutStyle,
+                  items: <DropdownMenuItem<AppLayoutStyle>>[
+                    for (final AppLayoutStyle style in AppLayoutStyle.values)
+                      DropdownMenuItem<AppLayoutStyle>(
+                        value: style,
+                        child: TrText(style.label),
+                      ),
+                  ],
+                  onChanged: (AppLayoutStyle? value) {
+                    if (value != null) {
+                      unawaited(state.setLayoutStyle(value));
+                    }
+                  },
+                ),
+              ),
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                _AppSwitchRow(
+                  key: const ValueKey('android-status-bar-switch'),
+                  label: '平板全屏沉浸',
+                  subtitle: '隐藏系统状态栏，平板默认开启，也可手动切换',
+                  value: state.androidStatusBarHidden,
+                  onChanged: (bool value) =>
+                      unawaited(state.setAndroidStatusBarHidden(value)),
+                ),
+              if (!kIsWeb &&
+                  (defaultTargetPlatform == TargetPlatform.windows ||
+                      defaultTargetPlatform == TargetPlatform.linux))
+                _AppSettingRow(
+                  key: const ValueKey('title-bar-style'),
+                  label: '标题栏样式',
+                  subtitle: '内联窗口按钮或独立的经典标题栏，即时生效',
+                  trailing: SettingsChoice<DesktopTitleBarStyle>(
+                    value: state.titleBarStyle,
+                    items: [
+                      for (final style in DesktopTitleBarStyle.values)
+                        DropdownMenuItem(
+                          value: style,
+                          child: TrText(style.label),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        unawaited(state.setTitleBarStyle(value));
+                      }
+                    },
+                  ),
+                ),
+              if (!kIsWeb &&
+                  (defaultTargetPlatform == TargetPlatform.windows ||
+                      defaultTargetPlatform ==
+                          TargetPlatform.linux)) ...<Widget>[
+                const _AppSectionLabel('窗口胶囊'),
+                _AppSwitchRow(
+                  key: const ValueKey('window-chrome-blur-switch'),
+                  label: '窗口胶囊模糊',
+                  subtitle: '让胶囊与后方的页面融合，Inline 与经典标题栏共用这套材质',
+                  value: state.windowChromeBlurEnabled,
+                  onChanged: (bool value) =>
+                      unawaited(state.setWindowChromeBlurEnabled(value)),
+                ),
+                _AppSliderRow(
+                  key: const ValueKey('window-chrome-blur-slider'),
+                  label: '窗口胶囊模糊强度',
+                  valueText: '${state.windowChromeBlur.round()} px',
+                  subtitle: '数值越大，胶囊后方的背景越柔和',
+                  value: state.windowChromeBlur,
+                  min: kWindowChromeBlurMin,
+                  max: kWindowChromeBlurMax,
+                  divisions: ((kWindowChromeBlurMax - kWindowChromeBlurMin) / 2)
+                      .round(),
+                  onChanged: state.windowChromeBlurEnabled
+                      ? (double value) =>
+                            unawaited(state.setWindowChromeBlur(value))
+                      : null,
+                  action: SpringTextButton(
+                    key: const ValueKey('window-chrome-blur-reset'),
+                    onPressed: state.windowChromeBlurEnabled
+                        ? () => unawaited(
+                            state.setWindowChromeBlur(kWindowChromeBlurDefault),
+                          )
+                        : null,
+                    child: const TrText('恢复默认'),
+                  ),
+                ),
+                _AppSliderRow(
+                  key: const ValueKey('window-chrome-opacity-slider'),
+                  label: '窗口胶囊背景不透明度',
+                  valueText: '${(state.windowChromeOpacity * 100).round()}%',
+                  subtitle: '只调整胶囊底色，不影响按钮与图标',
+                  value: state.windowChromeOpacity,
+                  min: kWindowChromeOpacityMin,
+                  max: kWindowChromeOpacityMax,
+                  divisions:
+                      ((kWindowChromeOpacityMax - kWindowChromeOpacityMin) /
+                              .05)
+                          .round(),
+                  onChanged: (double value) =>
+                      unawaited(state.setWindowChromeOpacity(value)),
+                  action: SpringTextButton(
+                    key: const ValueKey('window-chrome-opacity-reset'),
+                    onPressed: () => unawaited(
+                      state.setWindowChromeOpacity(kWindowChromeOpacityDefault),
+                    ),
+                    child: const TrText('恢复默认'),
+                  ),
+                ),
+                _AppSwitchRow(
+                  key: const ValueKey('window-chrome-color-switch'),
+                  label: '自定义背景颜色',
+                  subtitle: state.windowChromeColor == null
+                      ? '关闭时胶囊底色跟随界面背景色（暗色为深蓝 #191C23，亮色为白）'
+                      : '关闭后回到界面背景色',
+                  value: state.windowChromeColor != null,
+                  onChanged: (bool value) => unawaited(
+                    state.setWindowChromeColor(
+                      // Seed the palette with the colour it is
+                      // already showing, so switching the option on
+                      // does not repaint the capsule.
+                      value ? AppleSemanticColors.of(context).background : null,
+                    ),
+                  ),
+                ),
+                if (state.windowChromeColor case final Color tint)
+                  _AppSettingRow(
+                    key: const ValueKey('window-chrome-color-setting'),
+                    label: '窗口胶囊背景颜色',
+                    subtitle: _accentHex(tint),
+                    trailing: _AppAccentSwatch(
+                      key: const ValueKey('window-chrome-color-swatch'),
+                      color: tint,
+                      onTap: () async {
+                        final Color? chosen = await showAppleDialog<Color>(
+                          context: context,
+                          builder: (_) => _AppAccentDialog(initial: tint),
+                        );
+                        if (chosen != null) {
+                          await state.setWindowChromeColor(chosen);
+                        }
+                      },
+                    ),
+                  ),
+              ],
+              if (LanRemoteScope.of(context) != null)
+                const SettingsSearchItem([
+                  '局域网遥控器',
+                  '在大屏幕模式下开启，用同一网络的手机或电脑控制并输入文字',
+                  'LAN',
+                ], child: LanRemoteSettings()),
+              _AppSliderRow(
+                key: const ValueKey('dpi-scale-slider'),
+                label: 'DPI 缩放',
+                valueText: '${(shownScale * 100).round()}%',
+                subtitle: state.autoDpiScale
+                    ? '自动推算 · 拖动拉杆即改为手动'
+                    : car
+                    ? '车机形态已把界面放大到 ${(minScale * 100).round()}% 起'
+                    : '按比例放大整块界面，适合高分屏',
+                value: shownScale.clamp(minScale, kDpiScaleMax),
+                min: minScale,
+                max: kDpiScaleMax,
+                divisions: ((kDpiScaleMax - minScale) / kDpiScaleStep).round(),
+                onChanged: (double value) =>
+                    unawaited(state.setDpiScale(value)),
+                action: SpringTextButton(
+                  key: const ValueKey('dpi-scale-reset'),
+                  onPressed: () => unawaited(state.resetDpiScale()),
+                  child: const TrText('恢复默认'),
+                ),
+              ),
+              _AppSwitchRow(
+                key: const ValueKey('auto-dpi-switch'),
+                label: '自动调节 DPI 缩放',
+                subtitle: '按窗口可用空间自动推算',
+                value: state.autoDpiScale,
+                onChanged: (bool value) =>
+                    unawaited(state.setAutoDpiScale(value)),
+              ),
+              _AppSliderRow(
+                key: const ValueKey('animation-speed-slider'),
+                label: '动画速率',
+                valueText: '${state.animationSpeed.toStringAsFixed(1)}×',
+                subtitle: '数值越大动画越快，作用于页面、播放页和其他弹簧过渡',
+                value: state.animationSpeed,
+                min: MotionTiming.minSpeed,
+                max: MotionTiming.maxSpeed,
+                divisions:
+                    ((MotionTiming.maxSpeed - MotionTiming.minSpeed) /
+                            MotionTiming.step)
+                        .round(),
+                onChanged: (double value) =>
+                    unawaited(state.setAnimationSpeed(value)),
+                action: SpringTextButton(
+                  key: const ValueKey('animation-speed-reset'),
+                  onPressed: () => unawaited(state.resetAnimationSpeed()),
+                  child: const TrText('恢复默认'),
+                ),
+              ),
+              const _AppSectionLabel('底部胶囊栏'),
+              _AppSwitchRow(
+                key: const ValueKey('bottom-bar-blur-switch'),
+                label: '底部胶囊栏模糊',
+                subtitle: '让底部胶囊导航与后方背景融合',
+                value: state.bottomBarBlurEnabled,
+                onChanged: (bool value) =>
+                    unawaited(state.setBottomBarBlurEnabled(value)),
+              ),
+              _AppSliderRow(
+                key: const ValueKey('bottom-bar-blur-slider'),
+                label: '底部胶囊栏模糊强度',
+                valueText: '${state.bottomBarBlur.round()} px',
+                subtitle: '数值越大，胶囊后方的背景越柔和',
+                value: state.bottomBarBlur,
+                min: kBottomBarBlurMin,
+                max: kBottomBarBlurMax,
+                divisions: ((kBottomBarBlurMax - kBottomBarBlurMin) / 2)
+                    .round(),
+                onChanged: state.bottomBarBlurEnabled
+                    ? (double value) => unawaited(state.setBottomBarBlur(value))
+                    : null,
+                action: SpringTextButton(
+                  key: const ValueKey('bottom-bar-blur-reset'),
+                  onPressed: state.bottomBarBlurEnabled
+                      ? () => unawaited(
+                          state.setBottomBarBlur(kBottomBarBlurDefault),
+                        )
+                      : null,
+                  child: const TrText('恢复默认'),
+                ),
+              ),
+              const _AppSectionLabel('应用背景设置'),
+              _AppSettingRow(
+                label: '背景',
+                subtitle: _availableBackgroundMode(state.backgroundMode).detail,
+                trailing: SettingsChoice<AppBackgroundMode>(
+                  key: const ValueKey('browse-background-mode'),
+                  value: _availableBackgroundMode(state.backgroundMode),
+                  items: <DropdownMenuItem<AppBackgroundMode>>[
+                    for (final AppBackgroundMode mode
+                        in AppBackgroundMode.values.where(
+                          (mode) =>
+                              mode != AppBackgroundMode.windowsMica ||
+                              supportsWindowsMica,
+                        ))
+                      DropdownMenuItem<AppBackgroundMode>(
+                        value: mode,
+                        child: TrText(mode.label),
+                      ),
+                  ],
+                  onChanged: (AppBackgroundMode? value) {
+                    if (value == null) return;
+                    if (value == AppBackgroundMode.customImage &&
+                        state.backgroundImagePath == null) {
+                      // Do not leave the app in custom-image mode
+                      // when the picker is cancelled. The mode is
+                      // switched after a file has been stored.
+                      unawaited(
+                        _pickBackgroundImage(
+                          context,
+                          state,
+                          backgroundImagePicker,
+                        ),
+                      );
+                    } else {
+                      unawaited(state.setAppBackground(value));
+                    }
+                  },
+                ),
+              ),
+              if (state.backgroundMode == AppBackgroundMode.customImage)
+                _AppSettingRow(
+                  label: '背景图片',
+                  subtitle: state.backgroundImagePath == null
+                      ? '尚未选择图片，点按右侧选择'
+                      : '已选择图片，可更换或移除',
+                  trailing: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      if (state.backgroundImagePath != null)
+                        SpringTextButton(
+                          key: const ValueKey('background-image-clear'),
+                          onPressed: () {
+                            final String? path = state.backgroundImagePath;
+                            unawaited(state.setAppBackgroundImage(null));
+                            unawaited(
+                              state.setAppBackground(AppBackgroundMode.off),
+                            );
+                            unawaited(deleteCustomBackgroundImage(path));
+                          },
+                          child: const TrText('移除'),
+                        ),
+                      if (state.backgroundImagePath != null)
+                        SpringTextButton(
+                          key: const ValueKey('background-image-position'),
+                          onPressed: () => unawaited(
+                            _editBackgroundImageCrop(context, state),
                           ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => SettingsDetailHost.open(
+                          child: const TrText('调整位置'),
+                        ),
+                      SpringOutlinedButton(
+                        key: const ValueKey('background-image-pick'),
+                        onPressed: () => unawaited(
+                          _pickBackgroundImage(
                             context,
-                            page: (_) => FontSettingsPage(state: state),
-                            view: (_) => FontSettingsView(state: state),
+                            state,
+                            backgroundImagePicker,
                           ),
                         ),
-                        _AppSettingRow(
-                          label: '配色',
-                          subtitle: state.paletteMode.detail,
-                          trailing: SettingsChoice<AppPaletteMode>(
-                            key: ValueKey<AppPaletteMode>(state.paletteMode),
-                            value: state.paletteMode,
-                            items: <DropdownMenuItem<AppPaletteMode>>[
-                              for (final AppPaletteMode mode
-                                  in AppPaletteMode.values)
-                                DropdownMenuItem<AppPaletteMode>(
-                                  value: mode,
-                                  child: TrText(mode.label),
-                                ),
-                            ],
-                            onChanged: (AppPaletteMode? value) {
-                              if (value == null) return;
-                              unawaited(state.setAppPalette(value));
-                              if (value == AppPaletteMode.custom &&
-                                  state.accentColor == null) {
-                                unawaited(_pickAppAccent(context, state));
-                              }
-                            },
+                        child: Text(
+                          context.tr(
+                            state.backgroundImagePath == null ? '选择图片' : '更换',
                           ),
                         ),
-                        if (state.paletteMode == AppPaletteMode.custom)
-                          _AppSettingRow(
-                            label: '强调色',
-                            subtitle: '点按色块挑选主题强调色',
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Text(
-                                  _accentHex(
-                                    state.accentColor ?? AppleColors.musicRed,
-                                  ),
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: apple.secondaryLabel,
-                                    fontFeatures: const <FontFeature>[
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                _AppAccentSwatch(
-                                  key: const ValueKey('accent-swatch'),
-                                  color:
-                                      state.accentColor ?? AppleColors.musicRed,
-                                  onTap: () =>
-                                      unawaited(_pickAppAccent(context, state)),
-                                ),
-                              ],
-                            ),
-                          ),
-                        _AppSettingRow(
-                          key: const ValueKey('layout-style-setting'),
-                          label: '布局样式',
-                          subtitle: state.layoutStyle.detail,
-                          trailing: SettingsChoice<AppLayoutStyle>(
-                            key: ValueKey<AppLayoutStyle>(state.layoutStyle),
-                            value: state.layoutStyle,
-                            items: <DropdownMenuItem<AppLayoutStyle>>[
-                              for (final AppLayoutStyle style
-                                  in AppLayoutStyle.values)
-                                DropdownMenuItem<AppLayoutStyle>(
-                                  value: style,
-                                  child: TrText(style.label),
-                                ),
-                            ],
-                            onChanged: (AppLayoutStyle? value) {
-                              if (value != null) {
-                                unawaited(state.setLayoutStyle(value));
-                              }
-                            },
+                      ),
+                    ],
+                  ),
+                ),
+              _AppSliderRow(
+                key: const ValueKey('ui-alpha'),
+                label: '内容不透明度',
+                valueText: '${(state.uiAlpha * 100).round()}%',
+                subtitle: '调整文字、按钮与卡片的可见度，不影响背景',
+                value: state.uiAlpha.clamp(0.4, 1.0),
+                min: 0.4,
+                max: 1.0,
+                divisions: 12,
+                onChanged: (double value) =>
+                    unawaited(state.setAppUiAlpha(value)),
+              ),
+              _BackgroundPreferences(state: state, player: false),
+              // The flowing canvas is the app's only continuously
+              // repainting surface, so its precision is the setting a
+              // struggling GPU needs. Both halves of it are shown —
+              // the mesh it draws and how often it redraws it — so the
+              // value is verifiable rather than a blind percentage.
+              if (state.backgroundMode == AppBackgroundMode.nowPlayingDynamic ||
+                  state.backgroundMode == AppBackgroundMode.nowPlayingStatic)
+                _AppSliderRow(
+                  key: const ValueKey('dynamic-background-quality'),
+                  label: '动态背景渲染精度',
+                  valueText:
+                      '${(state.dynamicBackgroundQuality * 100).round()}%',
+                  // One literal on purpose: the translation table matches
+                  // it as a single pattern key.
+                  subtitle: '降低精度可减少显卡负载，帧率单独设置',
+                  value: state.dynamicBackgroundQuality,
+                  min: kDynamicBackgroundQualityMin,
+                  max: kDynamicBackgroundQualityMax,
+                  divisions:
+                      ((kDynamicBackgroundQualityMax -
+                                  kDynamicBackgroundQualityMin) /
+                              kDynamicBackgroundQualityStep)
+                          .round(),
+                  onChanged: (double value) =>
+                      unawaited(state.setDynamicBackgroundQuality(value)),
+                  action: SpringTextButton(
+                    key: const ValueKey('dynamic-background-quality-reset'),
+                    onPressed: () =>
+                        unawaited(state.resetDynamicBackgroundQuality()),
+                    child: const TrText('恢复默认'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+      // Theme and language sit on the same page as layout and
+      // background now; the two categories were merged, so this block
+      // keeps the interface guard.
+      if (show(_SettingsCategory.interface)) ...[
+        const _AppSectionLabel('外观'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              _AppSettingRow(
+                key: const ValueKey('theme-skin-setting'),
+                label: '主题风格',
+                subtitle: state.activeTheme.name,
+                trailing: SettingsChoice<String>(
+                  key: ValueKey<String>(state.activeThemeId),
+                  value: state.activeThemeId,
+                  items: <DropdownMenuItem<String>>[
+                    // 内置主题（Mio）+ 每个已启用主题插件提供的皮肤，
+                    // 都在这一个列表里按名字排。启用插件本身不换皮。
+                    for (final LazerThemeTokens theme in state.themeChoices)
+                      DropdownMenuItem<String>(
+                        value: theme.id,
+                        child: TrText(theme.name),
+                      ),
+                  ],
+                  onChanged: (String? value) {
+                    if (value != null) {
+                      unawaited(state.setActiveTheme(value));
+                    }
+                  },
+                ),
+              ),
+              _AppSettingRow(
+                label: '主题',
+                subtitle: switch (state.themeMode) {
+                  ThemeMode.system => '跟随系统',
+                  ThemeMode.light => '浅色',
+                  ThemeMode.dark => '深色',
+                },
+                trailing: SettingsChoice<ThemeMode>(
+                  key: ValueKey<ThemeMode>(state.themeMode),
+                  value: state.themeMode,
+                  items: const <DropdownMenuItem<ThemeMode>>[
+                    DropdownMenuItem<ThemeMode>(
+                      value: ThemeMode.system,
+                      child: TrText('跟随系统'),
+                    ),
+                    DropdownMenuItem<ThemeMode>(
+                      value: ThemeMode.light,
+                      child: TrText('浅色'),
+                    ),
+                    DropdownMenuItem<ThemeMode>(
+                      value: ThemeMode.dark,
+                      child: TrText('深色'),
+                    ),
+                  ],
+                  onChanged: (ThemeMode? value) {
+                    if (value != null) {
+                      unawaited(state.setThemeMode(value));
+                    }
+                  },
+                ),
+              ),
+              _AppSettingRow(
+                key: const ValueKey('corner-mode-setting'),
+                label: '圆角设置',
+                subtitle: '选择主题圆角或自行调节',
+                trailing: SettingsChoice<bool>(
+                  key: const ValueKey('corner-mode-choice'),
+                  value: state.cornerFollowsTheme,
+                  items: const <DropdownMenuItem<bool>>[
+                    DropdownMenuItem<bool>(
+                      value: true,
+                      child: TrText('跟随主题设置'),
+                    ),
+                    DropdownMenuItem<bool>(value: false, child: TrText('自行调节')),
+                  ],
+                  onChanged: (bool? value) {
+                    if (value != null) {
+                      unawaited(state.setCornerFollowsTheme(value));
+                    }
+                  },
+                ),
+              ),
+              // 滑块一直在：跟随主题时它显示主题的角（拖动即切到自行调节），
+              // 自行调节时显示用户的 px。以前它只在「自行调节」下出现，
+              // 结果大部分用户根本看不到这个设置。
+              _AppSliderRow(
+                key: const ValueKey('corner-strength-slider'),
+                label: '圆角大小',
+                valueText:
+                    '${_cornerPx(state, context).round()} px'
+                    '${state.cornerFollowsTheme ? '（主题）' : ''}',
+                value: _cornerPx(state, context),
+                min: kCornerPxMin,
+                max: kCornerPxMax,
+                divisions: kCornerPxMax.round(),
+                onChanged: (double value) =>
+                    unawaited(state.setCornerPxAndFollow(value)),
+                action: state.cornerFollowsTheme
+                    ? null
+                    : SpringTextButton(
+                        key: const ValueKey('corner-px-reset'),
+                        onPressed: () =>
+                            unawaited(state.setCornerPx(kCornerPxDefault)),
+                        child: const TrText('恢复默认'),
+                      ),
+              ),
+              // 窗口胶囊与移动端底边栏是整块玻璃药丸：满圆半径由自身
+              // 高度决定（40 dp 的胶囊 = 20 px，56 dp 的底边栏 = 28 px），
+              // 所以它们比全局多一档「跟随全局」，并且各有自己的 px。
+              _AppSettingRow(
+                key: const ValueKey('capsule-corner-source'),
+                label: '窗口胶囊圆角',
+                subtitle: 'Inline 内联标题栏右上角那颗玻璃胶囊',
+                trailing: SettingsChoice<CornerSource>(
+                  key: ValueKey<CornerSource>(state.capsuleCornerSource),
+                  value: state.capsuleCornerSource,
+                  items: <DropdownMenuItem<CornerSource>>[
+                    for (final CornerSource source in CornerSource.values)
+                      DropdownMenuItem<CornerSource>(
+                        value: source,
+                        child: TrText(source.label),
+                      ),
+                  ],
+                  onChanged: (CornerSource? value) {
+                    if (value != null) {
+                      unawaited(state.setCapsuleCornerSource(value));
+                    }
+                  },
+                ),
+              ),
+              _AppSliderRow(
+                key: const ValueKey('capsule-corner-slider'),
+                label: '胶囊圆角大小',
+                valueText:
+                    '${_partPx(state, context, part: _CornerPart.capsule).round()} px'
+                    '${_partSuffix(state.capsuleCornerSource)}',
+                value: _partPx(state, context, part: _CornerPart.capsule),
+                min: 0,
+                max: AppleShape.capsulePxMax,
+                divisions: AppleShape.capsulePxMax.round(),
+                onChanged: (double value) =>
+                    unawaited(state.setCapsuleCornerPxAndManual(value)),
+                action: state.capsuleCornerSource == CornerSource.manual
+                    ? SpringTextButton(
+                        key: const ValueKey('capsule-corner-reset'),
+                        onPressed: () => unawaited(
+                          state.setCapsuleCornerPx(AppleShape.capsulePxDefault),
+                        ),
+                        child: const TrText('恢复默认'),
+                      )
+                    : null,
+              ),
+              _AppSettingRow(
+                key: const ValueKey('navbar-corner-source'),
+                label: '底边栏圆角',
+                subtitle: '手机 / 平板底部那条玻璃导航药丸',
+                trailing: SettingsChoice<CornerSource>(
+                  key: ValueKey<CornerSource>(state.navBarCornerSource),
+                  value: state.navBarCornerSource,
+                  items: <DropdownMenuItem<CornerSource>>[
+                    for (final CornerSource source in CornerSource.values)
+                      DropdownMenuItem<CornerSource>(
+                        value: source,
+                        child: TrText(source.label),
+                      ),
+                  ],
+                  onChanged: (CornerSource? value) {
+                    if (value != null) {
+                      unawaited(state.setNavBarCornerSource(value));
+                    }
+                  },
+                ),
+              ),
+              _AppSliderRow(
+                key: const ValueKey('navbar-corner-slider'),
+                label: '底边栏圆角大小',
+                valueText:
+                    '${_partPx(state, context, part: _CornerPart.navBar).round()} px'
+                    '${_partSuffix(state.navBarCornerSource)}',
+                value: _partPx(state, context, part: _CornerPart.navBar),
+                min: 0,
+                max: AppleShape.navBarPxMax,
+                divisions: AppleShape.navBarPxMax.round(),
+                onChanged: (double value) =>
+                    unawaited(state.setNavBarCornerPxAndManual(value)),
+                action: state.navBarCornerSource == CornerSource.manual
+                    ? SpringTextButton(
+                        key: const ValueKey('navbar-corner-reset'),
+                        onPressed: () => unawaited(
+                          state.setNavBarCornerPx(AppleShape.navBarPxDefault),
+                        ),
+                        child: const TrText('恢复默认'),
+                      )
+                    : null,
+              ),
+              _AppSettingRow(
+                label: '语言',
+                subtitle: state.language.name,
+                trailing: SettingsChoice<AppLanguage>(
+                  key: ValueKey<AppLanguage>(state.language),
+                  value: state.language,
+                  items: <DropdownMenuItem<AppLanguage>>[
+                    for (final AppLanguage language in AppLanguage.values)
+                      DropdownMenuItem<AppLanguage>(
+                        value: language,
+                        // Language endonyms stay as written; only the
+                        // "follow system" entry is interface text.
+                        child: TrText(language.name),
+                      ),
+                  ],
+                  onChanged: (AppLanguage? value) {
+                    if (value != null) {
+                      unawaited(state.setLanguage(value));
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Named for what it configures: the player's own backdrop.
+        // The old label reused 「外观」 in the combined view and
+        // 「动态背景」 on the category page, which read as a duplicate
+        // of 应用背景设置 above once the two pages were merged.
+        const _AppSectionLabel('播放背景'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: _BackgroundPreferences(
+            state: state,
+            player: true,
+            picker: backgroundImagePicker,
+          ),
+        ),
+      ],
+      if (show(_SettingsCategory.playback)) ...[
+        const _AppSectionLabel('播放'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              if (showAppVolume)
+                _AppSliderRow(
+                  key: const ValueKey('app-volume'),
+                  label: '应用音量',
+                  valueText: '${(state.volume * 100).round()}%',
+                  subtitle: '只调节 Lazer 自己的音量，系统音量不受影响',
+                  value: state.volume,
+                  min: 0,
+                  max: 1,
+                  divisions: 20,
+                  onChanged: (double value) =>
+                      unawaited(state.setVolume(value)),
+                ),
+              _AppSettingRow(
+                label: '播放音质',
+                subtitle: state.audioQualityDetail(state.playbackQuality),
+                trailing: SettingsChoice<AudioQuality>(
+                  key: const ValueKey('playback-quality'),
+                  value: state.playbackQuality,
+                  items: <DropdownMenuItem<AudioQuality>>[
+                    for (final AudioQuality quality in AudioQuality.values)
+                      DropdownMenuItem<AudioQuality>(
+                        value: quality,
+                        child: TrText(state.audioQualityLabel(quality)),
+                      ),
+                  ],
+                  onChanged: (AudioQuality? value) {
+                    if (value != null) {
+                      unawaited(state.setPlaybackQuality(value));
+                    }
+                  },
+                ),
+              ),
+              _AppSwitchRow(
+                label: '独立播放',
+                subtitle: '不接入系统媒体控制',
+                value: state.independentPlayback,
+                onChanged: (bool value) =>
+                    unawaited(state.setIndependentPlayback(value)),
+              ),
+              _AppSwitchRow(
+                key: const ValueKey('auto-resume-playback'),
+                label: '启动后自动续播',
+                subtitle: '打开应用后自动播放上次歌曲，并从保存的位置继续',
+                value: state.autoResumePlayback,
+                onChanged: (bool value) =>
+                    unawaited(state.setAutoResumePlayback(value)),
+              ),
+              _AppSwitchRow(
+                key: const ValueKey('skip-unavailable-songs'),
+                label: '自动跳过无法播放歌曲',
+                subtitle: '遇到 VIP 歌曲或服务器错误等无法播放时自动跳到下一首',
+                value: state.skipUnavailableSongs,
+                onChanged: (bool value) =>
+                    unawaited(state.setSkipUnavailableSongs(value)),
+              ),
+              _AppSettingRow(
+                key: const ValueKey('track-transition'),
+                label: '切歌衔接',
+                subtitle: state.trackTransitionDetail,
+                trailing: SettingsChoice<TrackTransition>(
+                  key: const ValueKey('track-transition-mode'),
+                  value: state.trackTransition,
+                  items: <DropdownMenuItem<TrackTransition>>[
+                    for (final TrackTransition mode in TrackTransition.values)
+                      DropdownMenuItem<TrackTransition>(
+                        value: mode,
+                        child: TrText(mode.label),
+                      ),
+                  ],
+                  onChanged: (TrackTransition? value) {
+                    if (value != null) {
+                      unawaited(state.setTrackTransition(value));
+                    }
+                  },
+                ),
+              ),
+              if (state.trackTransition == TrackTransition.autoMix)
+                _AppSliderRow(
+                  key: const ValueKey('automix-duration-slider'),
+                  label: '混音重叠时长',
+                  valueText: '${state.autoMixDurationSeconds} 秒',
+                  subtitle: '上一首与下一首在切歌时共同播放交叠的时长',
+                  value: state.autoMixDurationSeconds.toDouble(),
+                  min: AppState.minAutoMixDurationSeconds.toDouble(),
+                  max: AppState.maxAutoMixDurationSeconds.toDouble(),
+                  divisions:
+                      AppState.maxAutoMixDurationSeconds -
+                      AppState.minAutoMixDurationSeconds,
+                  onChanged: (double value) =>
+                      unawaited(state.setAutoMixDurationSeconds(value.round())),
+                ),
+              settingsSearchTile(
+                context,
+                key: const ValueKey('open-scheduled-pause'),
+                title: '定时关闭', // i18n:key
+                subtitle: '每天到点暂停当前播放', // i18n:key
+                keywords: const ['启用定时停止', '每天 · 到点暂停'],
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => SettingsDetailHost.open(
+                  context,
+                  page: (_) => ScheduledPauseSettingsPage(state: state),
+                  view: (_) => ScheduledPauseSettingsPage(state: state),
+                ),
+              ),
+            ],
+          ),
+        ),
+        HifiSettingsSection(state: state),
+      ],
+      if (show(_SettingsCategory.storage)) ...[
+        if (AppStorage.shared.supported) ...[
+          const _AppSectionLabel('数据存储'),
+          const SettingsSearchItem([
+            '所有文件访问权限',
+            '允许访问 /sdcard 下的音乐与数据文件夹',
+            '数据保存路径',
+            '文件夹绝对路径',
+            '应用默认目录',
+          ], child: StorageSettings()),
+        ],
+        const _AppSectionLabel('歌词'),
+        SettingsSearchItem(
+          const ['清除歌词缓存', '下次播放时重新获取歌词'],
+          child: LyricsCacheSettings(
+            onClear: state.catalog.clearLyricsCache,
+            onCount: state.catalog.countLyricsCache,
+          ),
+        ),
+        const _AppSectionLabel('下载'),
+        SettingsSearchItem(const [
+          '边听边缓存',
+          '完整缓存可在本地音乐中离线播放',
+          '最近播放优先',
+          '收听次数优先',
+          '缓存歌曲上限',
+          '清空播放缓存',
+          '手动下载和导入的文件会保留',
+        ], child: PlaybackCacheSettings(controller: state.playbackCache)),
+        const SizedBox(height: SettingsSpacing.groupGap),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              _AppSettingRow(
+                label: '下载音质',
+                subtitle: state.audioQualityDetail(state.downloadQuality),
+                trailing: KeyedSubtree(
+                  key: ValueKey<AudioQuality>(state.downloadQuality),
+                  child: SettingsChoice<AudioQuality>(
+                    key: const ValueKey('download-quality'),
+                    value: state.downloadQuality,
+                    items: <DropdownMenuItem<AudioQuality>>[
+                      for (final AudioQuality quality in AudioQuality.values)
+                        DropdownMenuItem<AudioQuality>(
+                          value: quality,
+                          child: TrText(state.audioQualityLabel(quality)),
+                        ),
+                    ],
+                    onChanged: (AudioQuality? value) {
+                      if (value != null) {
+                        unawaited(state.setDownloadQuality(value));
+                      }
+                    },
+                  ),
+                ),
+              ),
+              _AppSettingRow(
+                label: '下载任务',
+                subtitle: '查看进度、取消或重试下载',
+                trailing: AnimatedBuilder(
+                  animation: state.downloadManager,
+                  builder: (BuildContext context, Widget? child) {
+                    final int active = state.downloadManager.activeCount;
+                    final int done = state.downloadManager.completedCount;
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          context.tr(active > 0 ? '$active 进行中' : '$done 已完成'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: apple.secondaryLabel,
                           ),
                         ),
-                        if (!kIsWeb &&
-                            defaultTargetPlatform == TargetPlatform.android)
-                          _AppSwitchRow(
-                            key: const ValueKey('android-status-bar-switch'),
-                            label: '平板全屏沉浸',
-                            subtitle: '隐藏系统状态栏，平板默认开启，也可手动切换',
-                            value: state.androidStatusBarHidden,
-                            onChanged: (bool value) => unawaited(
-                              state.setAndroidStatusBarHidden(value),
-                            ),
-                          ),
-                        if (!kIsWeb &&
-                            (defaultTargetPlatform == TargetPlatform.windows ||
-                                defaultTargetPlatform == TargetPlatform.linux))
-                          _AppSettingRow(
-                            key: const ValueKey('title-bar-style'),
-                            label: '标题栏样式',
-                            subtitle: '内联窗口按钮或独立的经典标题栏，即时生效',
-                            trailing: SettingsChoice<DesktopTitleBarStyle>(
-                              value: state.titleBarStyle,
-                              items: [
-                                for (final style in DesktopTitleBarStyle.values)
-                                  DropdownMenuItem(
-                                    value: style,
-                                    child: TrText(style.label),
-                                  ),
-                              ],
-                              onChanged: (value) {
-                                if (value != null) {
-                                  unawaited(state.setTitleBarStyle(value));
-                                }
-                              },
-                            ),
-                          ),
-                        if (!kIsWeb &&
-                            (defaultTargetPlatform == TargetPlatform.windows ||
-                                defaultTargetPlatform ==
-                                    TargetPlatform.linux)) ...<Widget>[
-                          const _AppSectionLabel('窗口胶囊'),
-                          _AppSwitchRow(
-                            key: const ValueKey('window-chrome-blur-switch'),
-                            label: '窗口胶囊模糊',
-                            subtitle: '让胶囊与后方的页面融合，Inline 与经典标题栏共用这套材质',
-                            value: state.windowChromeBlurEnabled,
-                            onChanged: (bool value) => unawaited(
-                              state.setWindowChromeBlurEnabled(value),
-                            ),
-                          ),
-                          _AppSliderRow(
-                            key: const ValueKey('window-chrome-blur-slider'),
-                            label: '窗口胶囊模糊强度',
-                            valueText: '${state.windowChromeBlur.round()} px',
-                            subtitle: '数值越大，胶囊后方的背景越柔和',
-                            value: state.windowChromeBlur,
-                            min: kWindowChromeBlurMin,
-                            max: kWindowChromeBlurMax,
-                            divisions:
-                                ((kWindowChromeBlurMax - kWindowChromeBlurMin) /
-                                        2)
-                                    .round(),
-                            onChanged: state.windowChromeBlurEnabled
-                                ? (double value) => unawaited(
-                                    state.setWindowChromeBlur(value),
-                                  )
-                                : null,
-                            action: SpringTextButton(
-                              key: const ValueKey('window-chrome-blur-reset'),
-                              onPressed: state.windowChromeBlurEnabled
-                                  ? () => unawaited(
-                                      state.setWindowChromeBlur(
-                                        kWindowChromeBlurDefault,
-                                      ),
-                                    )
-                                  : null,
-                              child: const TrText('恢复默认'),
-                            ),
-                          ),
-                          _AppSliderRow(
-                            key: const ValueKey('window-chrome-opacity-slider'),
-                            label: '窗口胶囊背景不透明度',
-                            valueText:
-                                '${(state.windowChromeOpacity * 100).round()}%',
-                            subtitle: '只调整胶囊底色，不影响按钮与图标',
-                            value: state.windowChromeOpacity,
-                            min: kWindowChromeOpacityMin,
-                            max: kWindowChromeOpacityMax,
-                            divisions:
-                                ((kWindowChromeOpacityMax -
-                                            kWindowChromeOpacityMin) /
-                                        .05)
-                                    .round(),
-                            onChanged: (double value) =>
-                                unawaited(state.setWindowChromeOpacity(value)),
-                            action: SpringTextButton(
-                              key: const ValueKey(
-                                'window-chrome-opacity-reset',
-                              ),
-                              onPressed: () => unawaited(
-                                state.setWindowChromeOpacity(
-                                  kWindowChromeOpacityDefault,
-                                ),
-                              ),
-                              child: const TrText('恢复默认'),
-                            ),
-                          ),
-                          _AppSwitchRow(
-                            key: const ValueKey('window-chrome-color-switch'),
-                            label: '自定义背景颜色',
-                            subtitle: state.windowChromeColor == null
-                                ? '关闭时胶囊底色跟随界面背景色（暗色为深蓝 #191C23，亮色为白）'
-                                : '关闭后回到界面背景色',
-                            value: state.windowChromeColor != null,
-                            onChanged: (bool value) => unawaited(
-                              state.setWindowChromeColor(
-                                // Seed the palette with the colour it is
-                                // already showing, so switching the option on
-                                // does not repaint the capsule.
-                                value
-                                    ? AppleSemanticColors.of(context).background
-                                    : null,
-                              ),
-                            ),
-                          ),
-                          if (state.windowChromeColor case final Color tint)
-                            _AppSettingRow(
-                              key: const ValueKey(
-                                'window-chrome-color-setting',
-                              ),
-                              label: '窗口胶囊背景颜色',
-                              subtitle: _accentHex(tint),
-                              trailing: _AppAccentSwatch(
-                                key: const ValueKey(
-                                  'window-chrome-color-swatch',
-                                ),
-                                color: tint,
-                                onTap: () async {
-                                  final Color? chosen =
-                                      await showAppleDialog<Color>(
-                                        context: context,
-                                        builder: (_) =>
-                                            _AppAccentDialog(initial: tint),
-                                      );
-                                  if (chosen != null) {
-                                    await state.setWindowChromeColor(chosen);
-                                  }
-                                },
-                              ),
-                            ),
-                        ],
-                        const LanRemoteSettings(),
-                        _AppSliderRow(
-                          key: const ValueKey('dpi-scale-slider'),
-                          label: 'DPI 缩放',
-                          valueText: '${(shownScale * 100).round()}%',
-                          subtitle: state.autoDpiScale
-                              ? '自动推算 · 拖动拉杆即改为手动'
-                              : car
-                              ? '车机形态已把界面放大到 ${(minScale * 100).round()}% 起'
-                              : '按比例放大整块界面，适合高分屏',
-                          value: shownScale.clamp(minScale, kDpiScaleMax),
-                          min: minScale,
-                          max: kDpiScaleMax,
-                          divisions: ((kDpiScaleMax - minScale) / kDpiScaleStep)
-                              .round(),
-                          onChanged: (double value) =>
-                              unawaited(state.setDpiScale(value)),
-                          action: SpringTextButton(
-                            key: const ValueKey('dpi-scale-reset'),
-                            onPressed: () => unawaited(state.resetDpiScale()),
-                            child: const TrText('恢复默认'),
-                          ),
+                        const SizedBox(width: 6),
+                        SpringTextButton(
+                          key: const ValueKey('open-download-queue'),
+                          onPressed: () =>
+                              showDownloadQueueSheet(context, state),
+                          child: const TrText('查看'),
                         ),
-                        _AppSwitchRow(
-                          key: const ValueKey('auto-dpi-switch'),
-                          label: '自动调节 DPI 缩放',
-                          subtitle: '按窗口可用空间自动推算',
-                          value: state.autoDpiScale,
-                          onChanged: (bool value) =>
-                              unawaited(state.setAutoDpiScale(value)),
+                      ],
+                    );
+                  },
+                ),
+              ),
+              if (onOpenLocalMusic != null)
+                SettingsSearchItem(
+                  const ['本地音乐', '下载和导入的歌曲会保存在这里'],
+                  child: AnimatedBuilder(
+                    animation: state.localLibrary,
+                    builder: (BuildContext context, Widget? child) {
+                      final int count = state.localLibrary.availableCount;
+                      return _AppSettingRow(
+                        label: '本地音乐',
+                        subtitle: count == 0
+                            ? '下载和导入的歌曲会保存在这里'
+                            : '$count 首 · ${formatBytes(state.localLibrary.totalBytes)}',
+                        trailing: SpringTextButton(
+                          key: const ValueKey('open-local-music-settings'),
+                          onPressed: onOpenLocalMusic,
+                          child: const TrText('管理'),
                         ),
-                        _AppSliderRow(
-                          key: const ValueKey('animation-speed-slider'),
-                          label: '动画速率',
-                          valueText:
-                              '${state.animationSpeed.toStringAsFixed(1)}×',
-                          subtitle: '数值越大动画越快，作用于页面、播放页和其他弹簧过渡',
-                          value: state.animationSpeed,
-                          min: MotionTiming.minSpeed,
-                          max: MotionTiming.maxSpeed,
-                          divisions:
-                              ((MotionTiming.maxSpeed - MotionTiming.minSpeed) /
-                                      MotionTiming.step)
-                                  .round(),
-                          onChanged: (double value) =>
-                              unawaited(state.setAnimationSpeed(value)),
-                          action: SpringTextButton(
-                            key: const ValueKey('animation-speed-reset'),
-                            onPressed: () =>
-                                unawaited(state.resetAnimationSpeed()),
-                            child: const TrText('恢复默认'),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+      if (show(_SettingsCategory.interaction)) ...[
+        const _AppSectionLabel('交互'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              if (!kIsWeb &&
+                  (defaultTargetPlatform == TargetPlatform.windows ||
+                      defaultTargetPlatform == TargetPlatform.linux ||
+                      defaultTargetPlatform == TargetPlatform.macOS))
+                _AppSwitchRow(
+                  key: const ValueKey('minimize-to-taskbar-switch'),
+                  label: '关闭后最小化到系统托盘',
+                  subtitle: '关闭窗口时不退出程序，在系统托盘保持后台运行与控制',
+                  value: state.minimizeToTaskbarOnClose,
+                  onChanged: (bool value) =>
+                      unawaited(state.setMinimizeToTaskbarOnClose(value)),
+                ),
+              if (!kIsWeb &&
+                  (defaultTargetPlatform == TargetPlatform.windows ||
+                      defaultTargetPlatform == TargetPlatform.linux ||
+                      defaultTargetPlatform == TargetPlatform.macOS))
+                _AppSettingRow(
+                  key: const ValueKey('desktop-close-action-choice'),
+                  label: '关闭窗口默认行为',
+                  subtitle: state.desktopCloseAction.detail,
+                  trailing: SizedBox(
+                    width: 220,
+                    child: SettingsChoice<DesktopCloseAction>(
+                      value: state.desktopCloseAction,
+                      items: <DropdownMenuItem<DesktopCloseAction>>[
+                        for (final DesktopCloseAction action
+                            in DesktopCloseAction.values)
+                          DropdownMenuItem<DesktopCloseAction>(
+                            value: action,
+                            child: TrText(action.label),
                           ),
+                      ],
+                      onChanged: (DesktopCloseAction? action) {
+                        if (action != null) {
+                          unawaited(state.setDesktopCloseAction(action));
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              if (state.deviceIsTelevision || state.surface == AppSurface.tv)
+                _AppSwitchRow(
+                  key: const ValueKey('tv-exit-action'),
+                  label: '电视端双击返回退到后台',
+                  subtitle: state.tvExitAction.detail,
+                  value: state.tvExitAction == TvExitAction.background,
+                  onChanged: (bool value) => unawaited(
+                    state.setTvExitAction(
+                      value ? TvExitAction.background : TvExitAction.exit,
+                    ),
+                  ),
+                ),
+              _AppSwitchRow(
+                label: '震动反馈',
+                subtitle: '点击可操作的元素和拖动进度条、数值条时反馈',
+                value: state.hapticsEnabled,
+                onChanged: (bool value) =>
+                    unawaited(state.setHapticsEnabled(value)),
+              ),
+              if (defaultTargetPlatform == TargetPlatform.iOS ||
+                  defaultTargetPlatform == TargetPlatform.android)
+                _AppSliderRow(
+                  label: '震动强度',
+                  valueText: '${(state.hapticIntensity * 100).round()}%',
+                  value: state.hapticIntensity.clamp(0.0, 1.0),
+                  min: 0,
+                  max: 1,
+                  divisions: 20,
+                  onChanged: state.hapticsEnabled
+                      ? (double value) =>
+                            unawaited(state.setHapticIntensity(value))
+                      : null,
+                ),
+              _AppSliderRow(
+                label: '歌词控件自动隐藏',
+                valueText: '${state.lyricControlsSeconds.toStringAsFixed(1)} 秒',
+                subtitle: '闲置一会儿后收起歌词页的控件',
+                value: state.lyricControlsSeconds.clamp(1.0, 10.0),
+                min: 1,
+                max: 10,
+                divisions: 18,
+                onChanged: (double value) =>
+                    unawaited(state.setLyricControlsSeconds(value)),
+              ),
+            ],
+          ),
+        ),
+        const _AppSectionLabel('快捷键'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: settingsSearchTile(
+            context,
+            key: const ValueKey('open-shortcut-settings'),
+            title: '快捷键设置', // i18n:key
+            subtitle: '自定义播放控制的键盘快捷键', // i18n:key
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => SettingsDetailHost.open(
+              context,
+              page: (_) => ShortcutSettingsPage(state: state),
+              view: (_) => ShortcutSettingsView(state: state),
+            ),
+          ),
+        ),
+      ],
+      if (show(_SettingsCategory.lyrics)) ...[
+        const _AppSectionLabel('歌词'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              if (!kIsWeb &&
+                  (defaultTargetPlatform == TargetPlatform.windows ||
+                      defaultTargetPlatform == TargetPlatform.macOS ||
+                      defaultTargetPlatform == TargetPlatform.linux)) ...[
+                _AppSwitchRow(
+                  key: const ValueKey('floating-lyrics-switch'),
+                  label: '悬浮歌词',
+                  subtitle: '在桌面上显示可拖动的歌词窗口',
+                  value: state.floatingLyricsEnabled,
+                  onChanged: (bool value) =>
+                      unawaited(state.setFloatingLyricsEnabled(value)),
+                ),
+                if (state.floatingLyricsEnabled)
+                  _AppSwitchRow(
+                    key: const ValueKey('floating-lyrics-lock-switch'),
+                    label: '锁定悬浮歌词',
+                    subtitle: '锁定位置并穿透鼠标点击，关闭后可再次拖动',
+                    value: state.floatingLyricsLocked,
+                    onChanged: (bool value) =>
+                        unawaited(state.setFloatingLyricsLocked(value)),
+                  ),
+                if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows)
+                  _AppSwitchRow(
+                    key: const ValueKey('desktop-lyrics-switch'),
+                    label: '桌面歌词',
+                    subtitle: '把歌词固定在壁纸上，位于其他窗口下方；左侧把手可拖动位置',
+                    value: state.desktopLyricsEnabled,
+                    onChanged: (bool value) =>
+                        unawaited(state.setDesktopLyricsEnabled(value)),
+                  ),
+                _AppSettingRow(
+                  label: '歌词窗口行数',
+                  subtitle: '悬浮和桌面歌词显示的行数',
+                  trailing: SizedBox(
+                    width: 104,
+                    child: SettingsChoice<int>(
+                      key: const ValueKey('lyrics-overlay-lines'),
+                      value: state.lyricsOverlayLines,
+                      items: <DropdownMenuItem<int>>[
+                        for (
+                          int lines = kLyricsOverlayMinLines;
+                          lines <= kLyricsOverlayMaxLines;
+                          lines++
+                        )
+                          DropdownMenuItem<int>(
+                            value: lines,
+                            child: Text(context.tr('$lines 行')),
+                          ),
+                      ],
+                      onChanged: (int? value) {
+                        if (value == null) return;
+                        unawaited(state.setLyricsOverlayLines(value));
+                      },
+                    ),
+                  ),
+                ),
+              ],
+              _AppSwitchRow(
+                key: const ValueKey('lyric-romanization-switch'),
+                label: '显示罗马音',
+                subtitle: '仅在歌词文件或插件提供罗马音时显示',
+                value: state.showLyricRomanization,
+                onChanged: (value) =>
+                    unawaited(state.setShowLyricRomanization(value)),
+              ),
+              _AppSwitchRow(
+                label: '歌词模糊',
+                subtitle: '距离当前歌词越远，模糊越强；手动浏览时渐隐',
+                value: state.lyricBlurEnabled,
+                onChanged: (bool value) =>
+                    unawaited(state.setLyricBlurEnabled(value)),
+              ),
+              _AppSliderRow(
+                key: const ValueKey('lyric-line-spacing'),
+                label: '歌词行间距',
+                valueText: '${state.lyricLineSpacing.round()} dp',
+                subtitle: '正在播放和悬浮歌词使用相同的行间距',
+                value: state.lyricLineSpacing,
+                min: kLyricsLineSpacingMin,
+                max: kLyricsLineSpacingMax,
+                divisions: 24,
+                onChanged: (double value) =>
+                    unawaited(state.setLyricLineSpacing(value)),
+              ),
+              _AppSliderRow(
+                label: '歌词模糊强度',
+                valueText: '${(state.lyricBlurIntensity * 100).round()}%',
+                subtitle: '0% 最清晰，100% 为默认强度',
+                value: state.lyricBlurIntensity,
+                min: 0,
+                max: 1,
+                divisions: 20,
+                onChanged: state.lyricBlurEnabled
+                    ? (double value) =>
+                          unawaited(state.setLyricBlurIntensity(value))
+                    : null,
+              ),
+              _AppSwitchRow(
+                key: const ValueKey('system-media-lyrics-switch'),
+                label: '系统媒体控件显示歌词',
+                subtitle: '通知、锁屏和灵动岛显示当前这一句，关闭后显示歌手',
+                value: state.systemMediaLyrics,
+                onChanged: (bool value) =>
+                    unawaited(state.setSystemMediaLyrics(value)),
+              ),
+              _AppSliderRow(
+                label: '手动浏览后恢复跟随',
+                valueText: '${state.lyricResumeSeconds.toStringAsFixed(1)} 秒',
+                subtitle: '松开手后多久回到当前行',
+                value: state.lyricResumeSeconds.clamp(1.0, 10.0),
+                min: 1,
+                max: 10,
+                divisions: 18,
+                onChanged: (double value) =>
+                    unawaited(state.setLyricResumeSeconds(value)),
+              ),
+            ],
+          ),
+        ),
+      ],
+      if (show(_SettingsCategory.playback)) ...[
+        const _AppSectionLabel('滚动'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              _AppSliderRow(
+                label: '滚动惯性',
+                valueText: '${(state.scrollRetention * 100).round()}%',
+                subtitle: '85–98%；数值越高，松手后滑行越久、越远',
+                value: state.scrollRetention,
+                min: ScrollMotion.minRetention,
+                max: ScrollMotion.maxRetention,
+                divisions: 13,
+                onChanged: (double value) =>
+                    unawaited(state.setScrollRetention(value)),
+                action: SpringTextButton(
+                  onPressed: () => unawaited(
+                    state.setScrollRetention(ScrollMotion.defaultRetention),
+                  ),
+                  child: const TrText('恢复默认'),
+                ),
+              ),
+              _AppSliderRow(
+                label: '滚动加速度',
+                valueText: '${(state.scrollAcceleration * 100).round()}%',
+                subtitle: '50–300%；数值越高，滚轮和连续甩动提速越明显',
+                value: state.scrollAcceleration,
+                min: ScrollMotion.minAcceleration,
+                max: ScrollMotion.maxAcceleration,
+                divisions: 25,
+                onChanged: (double value) =>
+                    unawaited(state.setScrollAcceleration(value)),
+                action: SpringTextButton(
+                  onPressed: () => unawaited(
+                    state.setScrollAcceleration(
+                      ScrollMotion.defaultAcceleration,
+                    ),
+                  ),
+                  child: const TrText('恢复默认'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+      if (show(_SettingsCategory.performance)) ...[
+        const _AppSectionLabel('性能'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              _AppSettingRow(
+                label: '动画帧预算',
+                subtitle: '按当前显示器刷新率计算每帧预算',
+                trailing: Text(
+                  '${frameBudget.toStringAsFixed(2)} ms',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: apple.secondaryLabel,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const _AppSectionLabel('调试'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              _AppSwitchRow(
+                label: '启用开发者控制台',
+                subtitle: '运行 Lua、检查播放状态和查看调试日志',
+                value: state.developerConsoleEnabled,
+                onChanged: (bool value) =>
+                    unawaited(state.setDeveloperConsoleEnabled(value)),
+              ),
+              _AppSettingRow(
+                key: const ValueKey('lua-vm-instruction-limit-row'),
+                label: 'Lua VM 最大指令数',
+                subtitle: '默认 250000，最小 10000，输入 -1 表示无限制',
+                trailing: SpringOutlinedButton(
+                  key: const ValueKey('lua-vm-instruction-limit-edit'),
+                  onPressed: () async {
+                    final value = await showDialog<int>(
+                      context: context,
+                      builder: (_) => _LuaVmInstructionLimitDialog(
+                        initial: state.luaVmInstructionLimit,
+                      ),
+                    );
+                    if (value != null) {
+                      await state.setLuaVmInstructionLimit(value);
+                    }
+                  },
+                  child: Text(
+                    state.luaVmInstructionLimit ==
+                            kLuaVmInstructionLimitUnlimited
+                        ? context.tr('无限制')
+                        : '${state.luaVmInstructionLimit}',
+                  ),
+                ),
+              ),
+              if (state.developerConsoleEnabled)
+                _AppSettingRow(
+                  label: 'Lua 开发者控制台',
+                  subtitle: 'Lua 表达式、调试指令和实时日志',
+                  trailing: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      SpringOutlinedButton(
+                        key: const ValueKey('open-developer-console'),
+                        onPressed: () => SettingsDetailHost.open(
+                          context,
+                          page: (_) => DeveloperConsolePage(state: state),
+                          view: (_) => DeveloperConsoleView(state: state),
                         ),
-                        const _AppSectionLabel('底部胶囊栏'),
-                        _AppSwitchRow(
-                          key: const ValueKey('bottom-bar-blur-switch'),
-                          label: '底部胶囊栏模糊',
-                          subtitle: '让底部胶囊导航与后方背景融合',
-                          value: state.bottomBarBlurEnabled,
-                          onChanged: (bool value) =>
-                              unawaited(state.setBottomBarBlurEnabled(value)),
-                        ),
-                        _AppSliderRow(
-                          key: const ValueKey('bottom-bar-blur-slider'),
-                          label: '底部胶囊栏模糊强度',
-                          valueText: '${state.bottomBarBlur.round()} px',
-                          subtitle: '数值越大，胶囊后方的背景越柔和',
-                          value: state.bottomBarBlur,
-                          min: kBottomBarBlurMin,
-                          max: kBottomBarBlurMax,
-                          divisions:
-                              ((kBottomBarBlurMax - kBottomBarBlurMin) / 2)
-                                  .round(),
-                          onChanged: state.bottomBarBlurEnabled
-                              ? (double value) =>
-                                    unawaited(state.setBottomBarBlur(value))
-                              : null,
-                          action: SpringTextButton(
-                            key: const ValueKey('bottom-bar-blur-reset'),
-                            onPressed: state.bottomBarBlurEnabled
-                                ? () => unawaited(
-                                    state.setBottomBarBlur(
-                                      kBottomBarBlurDefault,
+                        child: const TrText('打开'),
+                      ),
+                      if (supportsConsoleWindow &&
+                          ConsoleWindowController.instance != null)
+                        SpringOutlinedButton(
+                          key: const ValueKey('open-console-window'),
+                          onPressed: () async {
+                            try {
+                              await ConsoleWindowController.instance?.open();
+                            } catch (error, stack) {
+                              AppLog.shared.record(
+                                'console window: $error\n$stack',
+                              );
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      context.tr('无法打开独立窗口，请在应用内打开控制台。'),
                                     ),
-                                  )
-                                : null,
-                            child: const TrText('恢复默认'),
-                          ),
-                        ),
-                        const _AppSectionLabel('应用背景设置'),
-                        _AppSettingRow(
-                          label: '背景',
-                          subtitle: _availableBackgroundMode(
-                            state.backgroundMode,
-                          ).detail,
-                          trailing: SettingsChoice<AppBackgroundMode>(
-                            key: const ValueKey('browse-background-mode'),
-                            value: _availableBackgroundMode(
-                              state.backgroundMode,
-                            ),
-                            items: <DropdownMenuItem<AppBackgroundMode>>[
-                              for (final AppBackgroundMode mode
-                                  in AppBackgroundMode.values.where(
-                                    (mode) =>
-                                        mode != AppBackgroundMode.windowsMica ||
-                                        supportsWindowsMica,
-                                  ))
-                                DropdownMenuItem<AppBackgroundMode>(
-                                  value: mode,
-                                  child: TrText(mode.label),
-                                ),
-                            ],
-                            onChanged: (AppBackgroundMode? value) {
-                              if (value == null) return;
-                              if (value == AppBackgroundMode.customImage &&
-                                  state.backgroundImagePath == null) {
-                                // Do not leave the app in custom-image mode
-                                // when the picker is cancelled. The mode is
-                                // switched after a file has been stored.
-                                unawaited(
-                                  _pickBackgroundImage(
-                                    context,
-                                    state,
-                                    backgroundImagePicker,
                                   ),
                                 );
-                              } else {
-                                unawaited(state.setAppBackground(value));
                               }
-                            },
-                          ),
-                        ),
-                        if (state.backgroundMode ==
-                            AppBackgroundMode.customImage)
-                          _AppSettingRow(
-                            label: '背景图片',
-                            subtitle: state.backgroundImagePath == null
-                                ? '尚未选择图片，点按右侧选择'
-                                : '已选择图片，可更换或移除',
-                            trailing: Wrap(
-                              spacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: <Widget>[
-                                if (state.backgroundImagePath != null)
-                                  SpringTextButton(
-                                    key: const ValueKey(
-                                      'background-image-clear',
-                                    ),
-                                    onPressed: () {
-                                      final String? path =
-                                          state.backgroundImagePath;
-                                      unawaited(
-                                        state.setAppBackgroundImage(null),
-                                      );
-                                      unawaited(
-                                        state.setAppBackground(
-                                          AppBackgroundMode.off,
-                                        ),
-                                      );
-                                      unawaited(
-                                        deleteCustomBackgroundImage(path),
-                                      );
-                                    },
-                                    child: const TrText('移除'),
-                                  ),
-                                if (state.backgroundImagePath != null)
-                                  SpringTextButton(
-                                    key: const ValueKey(
-                                      'background-image-position',
-                                    ),
-                                    onPressed: () => unawaited(
-                                      _editBackgroundImageCrop(context, state),
-                                    ),
-                                    child: const TrText('调整位置'),
-                                  ),
-                                SpringOutlinedButton(
-                                  key: const ValueKey('background-image-pick'),
-                                  onPressed: () => unawaited(
-                                    _pickBackgroundImage(
-                                      context,
-                                      state,
-                                      backgroundImagePicker,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    context.tr(
-                                      state.backgroundImagePath == null
-                                          ? '选择图片'
-                                          : '更换',
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        _AppSliderRow(
-                          key: const ValueKey('ui-alpha'),
-                          label: '内容不透明度',
-                          valueText: '${(state.uiAlpha * 100).round()}%',
-                          subtitle: '调整文字、按钮与卡片的可见度，不影响背景',
-                          value: state.uiAlpha.clamp(0.4, 1.0),
-                          min: 0.4,
-                          max: 1.0,
-                          divisions: 12,
-                          onChanged: (double value) =>
-                              unawaited(state.setAppUiAlpha(value)),
-                        ),
-                        _BackgroundPreferences(state: state, player: false),
-                        // The flowing canvas is the app's only continuously
-                        // repainting surface, so its precision is the setting a
-                        // struggling GPU needs. Both halves of it are shown —
-                        // the mesh it draws and how often it redraws it — so the
-                        // value is verifiable rather than a blind percentage.
-                        if (state.backgroundMode ==
-                                AppBackgroundMode.nowPlayingDynamic ||
-                            state.backgroundMode ==
-                                AppBackgroundMode.nowPlayingStatic)
-                          _AppSliderRow(
-                            key: const ValueKey('dynamic-background-quality'),
-                            label: '动态背景渲染精度',
-                            valueText:
-                                '${(state.dynamicBackgroundQuality * 100).round()}%',
-                            // One literal on purpose: the translation table matches
-                            // it as a single pattern key.
-                            subtitle: '降低精度可减少显卡负载，帧率单独设置',
-                            value: state.dynamicBackgroundQuality,
-                            min: kDynamicBackgroundQualityMin,
-                            max: kDynamicBackgroundQualityMax,
-                            divisions:
-                                ((kDynamicBackgroundQualityMax -
-                                            kDynamicBackgroundQualityMin) /
-                                        kDynamicBackgroundQualityStep)
-                                    .round(),
-                            onChanged: (double value) => unawaited(
-                              state.setDynamicBackgroundQuality(value),
-                            ),
-                            action: SpringTextButton(
-                              key: const ValueKey(
-                                'dynamic-background-quality-reset',
-                              ),
-                              onPressed: () => unawaited(
-                                state.resetDynamicBackgroundQuality(),
-                              ),
-                              child: const TrText('恢复默认'),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-                // Theme and language sit on the same page as layout and
-                // background now; the two categories were merged, so this block
-                // keeps the interface guard.
-                if (show(_SettingsCategory.interface)) ...[
-                  const _AppSectionLabel('外观'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        _AppSettingRow(
-                          key: const ValueKey('theme-skin-setting'),
-                          label: '主题风格',
-                          subtitle: state.activeTheme.name,
-                          trailing: SettingsChoice<String>(
-                            key: ValueKey<String>(state.activeThemeId),
-                            value: state.activeThemeId,
-                            items: <DropdownMenuItem<String>>[
-                              // 内置主题（Mio）+ 每个已启用主题插件提供的皮肤，
-                              // 都在这一个列表里按名字排。启用插件本身不换皮。
-                              for (final LazerThemeTokens theme
-                                  in state.themeChoices)
-                                DropdownMenuItem<String>(
-                                  value: theme.id,
-                                  child: TrText(theme.name),
-                                ),
-                            ],
-                            onChanged: (String? value) {
-                              if (value != null) {
-                                unawaited(state.setActiveTheme(value));
-                              }
-                            },
-                          ),
-                        ),
-                        _AppSettingRow(
-                          label: '主题',
-                          subtitle: switch (state.themeMode) {
-                            ThemeMode.system => '跟随系统',
-                            ThemeMode.light => '浅色',
-                            ThemeMode.dark => '深色',
+                            }
                           },
-                          trailing: SettingsChoice<ThemeMode>(
-                            key: ValueKey<ThemeMode>(state.themeMode),
-                            value: state.themeMode,
-                            items: const <DropdownMenuItem<ThemeMode>>[
-                              DropdownMenuItem<ThemeMode>(
-                                value: ThemeMode.system,
-                                child: TrText('跟随系统'),
-                              ),
-                              DropdownMenuItem<ThemeMode>(
-                                value: ThemeMode.light,
-                                child: TrText('浅色'),
-                              ),
-                              DropdownMenuItem<ThemeMode>(
-                                value: ThemeMode.dark,
-                                child: TrText('深色'),
-                              ),
-                            ],
-                            onChanged: (ThemeMode? value) {
-                              if (value != null) {
-                                unawaited(state.setThemeMode(value));
-                              }
-                            },
-                          ),
+                          child: const TrText('独立窗口'),
                         ),
-                        _AppSettingRow(
-                          key: const ValueKey('corner-mode-setting'),
-                          label: '圆角设置',
-                          subtitle: '选择主题圆角或自行调节',
-                          trailing: SettingsChoice<bool>(
-                            key: const ValueKey('corner-mode-choice'),
-                            value: state.cornerFollowsTheme,
-                            items: const <DropdownMenuItem<bool>>[
-                              DropdownMenuItem<bool>(
-                                value: true,
-                                child: TrText('跟随主题设置'),
-                              ),
-                              DropdownMenuItem<bool>(
-                                value: false,
-                                child: TrText('自行调节'),
-                              ),
-                            ],
-                            onChanged: (bool? value) {
-                              if (value != null) {
-                                unawaited(state.setCornerFollowsTheme(value));
-                              }
-                            },
-                          ),
-                        ),
-                        // 滑块一直在：跟随主题时它显示主题的角（拖动即切到自行调节），
-                        // 自行调节时显示用户的 px。以前它只在「自行调节」下出现，
-                        // 结果大部分用户根本看不到这个设置。
-                        _AppSliderRow(
-                          key: const ValueKey('corner-strength-slider'),
-                          label: '圆角大小',
-                          valueText:
-                              '${_cornerPx(state, context).round()} px'
-                              '${state.cornerFollowsTheme ? '（主题）' : ''}',
-                          value: _cornerPx(state, context),
-                          min: kCornerPxMin,
-                          max: kCornerPxMax,
-                          divisions: kCornerPxMax.round(),
-                          onChanged: (double value) =>
-                              unawaited(state.setCornerPxAndFollow(value)),
-                          action: state.cornerFollowsTheme
-                              ? null
-                              : SpringTextButton(
-                                  key: const ValueKey('corner-px-reset'),
-                                  onPressed: () => unawaited(
-                                    state.setCornerPx(kCornerPxDefault),
-                                  ),
-                                  child: const TrText('恢复默认'),
-                                ),
-                        ),
-                        // 窗口胶囊与移动端底边栏是整块玻璃药丸：满圆半径由自身
-                        // 高度决定（40 dp 的胶囊 = 20 px，56 dp 的底边栏 = 28 px），
-                        // 所以它们比全局多一档「跟随全局」，并且各有自己的 px。
-                        _AppSettingRow(
-                          key: const ValueKey('capsule-corner-source'),
-                          label: '窗口胶囊圆角',
-                          subtitle: 'Inline 内联标题栏右上角那颗玻璃胶囊',
-                          trailing: SettingsChoice<CornerSource>(
-                            key: ValueKey<CornerSource>(
-                              state.capsuleCornerSource,
-                            ),
-                            value: state.capsuleCornerSource,
-                            items: <DropdownMenuItem<CornerSource>>[
-                              for (final CornerSource source
-                                  in CornerSource.values)
-                                DropdownMenuItem<CornerSource>(
-                                  value: source,
-                                  child: TrText(source.label),
-                                ),
-                            ],
-                            onChanged: (CornerSource? value) {
-                              if (value != null) {
-                                unawaited(state.setCapsuleCornerSource(value));
-                              }
-                            },
-                          ),
-                        ),
-                        _AppSliderRow(
-                          key: const ValueKey('capsule-corner-slider'),
-                          label: '胶囊圆角大小',
-                          valueText:
-                              '${_partPx(state, context, part: _CornerPart.capsule).round()} px'
-                              '${_partSuffix(state.capsuleCornerSource)}',
-                          value: _partPx(
-                            state,
-                            context,
-                            part: _CornerPart.capsule,
-                          ),
-                          min: 0,
-                          max: AppleShape.capsulePxMax,
-                          divisions: AppleShape.capsulePxMax.round(),
-                          onChanged: (double value) => unawaited(
-                            state.setCapsuleCornerPxAndManual(value),
-                          ),
-                          action:
-                              state.capsuleCornerSource == CornerSource.manual
-                              ? SpringTextButton(
-                                  key: const ValueKey('capsule-corner-reset'),
-                                  onPressed: () => unawaited(
-                                    state.setCapsuleCornerPx(
-                                      AppleShape.capsulePxDefault,
-                                    ),
-                                  ),
-                                  child: const TrText('恢复默认'),
-                                )
-                              : null,
-                        ),
-                        _AppSettingRow(
-                          key: const ValueKey('navbar-corner-source'),
-                          label: '底边栏圆角',
-                          subtitle: '手机 / 平板底部那条玻璃导航药丸',
-                          trailing: SettingsChoice<CornerSource>(
-                            key: ValueKey<CornerSource>(
-                              state.navBarCornerSource,
-                            ),
-                            value: state.navBarCornerSource,
-                            items: <DropdownMenuItem<CornerSource>>[
-                              for (final CornerSource source
-                                  in CornerSource.values)
-                                DropdownMenuItem<CornerSource>(
-                                  value: source,
-                                  child: TrText(source.label),
-                                ),
-                            ],
-                            onChanged: (CornerSource? value) {
-                              if (value != null) {
-                                unawaited(state.setNavBarCornerSource(value));
-                              }
-                            },
-                          ),
-                        ),
-                        _AppSliderRow(
-                          key: const ValueKey('navbar-corner-slider'),
-                          label: '底边栏圆角大小',
-                          valueText:
-                              '${_partPx(state, context, part: _CornerPart.navBar).round()} px'
-                              '${_partSuffix(state.navBarCornerSource)}',
-                          value: _partPx(
-                            state,
-                            context,
-                            part: _CornerPart.navBar,
-                          ),
-                          min: 0,
-                          max: AppleShape.navBarPxMax,
-                          divisions: AppleShape.navBarPxMax.round(),
-                          onChanged: (double value) => unawaited(
-                            state.setNavBarCornerPxAndManual(value),
-                          ),
-                          action:
-                              state.navBarCornerSource == CornerSource.manual
-                              ? SpringTextButton(
-                                  key: const ValueKey('navbar-corner-reset'),
-                                  onPressed: () => unawaited(
-                                    state.setNavBarCornerPx(
-                                      AppleShape.navBarPxDefault,
-                                    ),
-                                  ),
-                                  child: const TrText('恢复默认'),
-                                )
-                              : null,
-                        ),
-                        _AppSettingRow(
-                          label: '语言',
-                          subtitle: state.language.name,
-                          trailing: SettingsChoice<AppLanguage>(
-                            key: ValueKey<AppLanguage>(state.language),
-                            value: state.language,
-                            items: <DropdownMenuItem<AppLanguage>>[
-                              for (final AppLanguage language
-                                  in AppLanguage.values)
-                                DropdownMenuItem<AppLanguage>(
-                                  value: language,
-                                  // Language endonyms stay as written; only the
-                                  // "follow system" entry is interface text.
-                                  child: TrText(language.name),
-                                ),
-                            ],
-                            onChanged: (AppLanguage? value) {
-                              if (value != null) {
-                                unawaited(state.setLanguage(value));
-                              }
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
+                    ],
                   ),
-                  // Named for what it configures: the player's own backdrop.
-                  // The old label reused 「外观」 in the combined view and
-                  // 「动态背景」 on the category page, which read as a duplicate
-                  // of 应用背景设置 above once the two pages were merged.
-                  const _AppSectionLabel('播放背景'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: _BackgroundPreferences(
-                      state: state,
-                      player: true,
-                      picker: backgroundImagePicker,
-                    ),
-                  ),
-                ],
-                if (show(_SettingsCategory.playback)) ...[
-                  const _AppSectionLabel('播放'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        if (showAppVolume)
-                          _AppSliderRow(
-                            key: const ValueKey('app-volume'),
-                            label: '应用音量',
-                            valueText: '${(state.volume * 100).round()}%',
-                            subtitle: '只调节 Lazer 自己的音量，系统音量不受影响',
-                            value: state.volume,
-                            min: 0,
-                            max: 1,
-                            divisions: 20,
-                            onChanged: (double value) =>
-                                unawaited(state.setVolume(value)),
-                          ),
-                        _AppSettingRow(
-                          label: '播放音质',
-                          subtitle: state.audioQualityDetail(
-                            state.playbackQuality,
-                          ),
-                          trailing: SettingsChoice<AudioQuality>(
-                            key: const ValueKey('playback-quality'),
-                            value: state.playbackQuality,
-                            items: <DropdownMenuItem<AudioQuality>>[
-                              for (final AudioQuality quality
-                                  in AudioQuality.values)
-                                DropdownMenuItem<AudioQuality>(
-                                  value: quality,
-                                  child: TrText(
-                                    state.audioQualityLabel(quality),
-                                  ),
-                                ),
-                            ],
-                            onChanged: (AudioQuality? value) {
-                              if (value != null) {
-                                unawaited(state.setPlaybackQuality(value));
-                              }
-                            },
-                          ),
-                        ),
-                        _AppSwitchRow(
-                          label: '独立播放',
-                          subtitle: '不接入系统媒体控制',
-                          value: state.independentPlayback,
-                          onChanged: (bool value) =>
-                              unawaited(state.setIndependentPlayback(value)),
-                        ),
-                        _AppSwitchRow(
-                          key: const ValueKey('auto-resume-playback'),
-                          label: '启动后自动续播',
-                          subtitle: '打开应用后自动播放上次歌曲，并从保存的位置继续',
-                          value: state.autoResumePlayback,
-                          onChanged: (bool value) =>
-                              unawaited(state.setAutoResumePlayback(value)),
-                        ),
-                        _AppSwitchRow(
-                          key: const ValueKey('skip-unavailable-songs'),
-                          label: '自动跳过无法播放歌曲',
-                          subtitle: '遇到 VIP 歌曲或服务器错误等无法播放时自动跳到下一首',
-                          value: state.skipUnavailableSongs,
-                          onChanged: (bool value) =>
-                              unawaited(state.setSkipUnavailableSongs(value)),
-                        ),
-                        _AppSettingRow(
-                          key: const ValueKey('track-transition'),
-                          label: '切歌衔接',
-                          subtitle: state.trackTransitionDetail,
-                          trailing: SettingsChoice<TrackTransition>(
-                            key: const ValueKey('track-transition-mode'),
-                            value: state.trackTransition,
-                            items: <DropdownMenuItem<TrackTransition>>[
-                              for (final TrackTransition mode
-                                  in TrackTransition.values)
-                                DropdownMenuItem<TrackTransition>(
-                                  value: mode,
-                                  child: TrText(mode.label),
-                                ),
-                            ],
-                            onChanged: (TrackTransition? value) {
-                              if (value != null) {
-                                unawaited(state.setTrackTransition(value));
-                              }
-                            },
-                          ),
-                        ),
-                        if (state.trackTransition == TrackTransition.autoMix)
-                          _AppSliderRow(
-                            key: const ValueKey('automix-duration-slider'),
-                            label: '混音重叠时长',
-                            valueText: '${state.autoMixDurationSeconds} 秒',
-                            subtitle: '上一首与下一首在切歌时共同播放交叠的时长',
-                            value: state.autoMixDurationSeconds.toDouble(),
-                            min: AppState.minAutoMixDurationSeconds.toDouble(),
-                            max: AppState.maxAutoMixDurationSeconds.toDouble(),
-                            divisions:
-                                AppState.maxAutoMixDurationSeconds -
-                                AppState.minAutoMixDurationSeconds,
-                            onChanged: (double value) => unawaited(
-                              state.setAutoMixDurationSeconds(value.round()),
-                            ),
-                          ),
-                        AppleListTile(
-                          padding: SettingsSpacing.rowPadding,
-                          minHeight: SettingsSpacing.rowMinHeight,
-                          key: const ValueKey('open-scheduled-pause'),
-                          title: context.tr('定时关闭'),
-                          subtitle: context.tr('每天到点暂停当前播放'),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => SettingsDetailHost.open(
-                            context,
-                            page: (_) =>
-                                ScheduledPauseSettingsPage(state: state),
-                            view: (_) =>
-                                ScheduledPauseSettingsPage(state: state),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  HifiSettingsSection(state: state),
-                ],
-                if (show(_SettingsCategory.storage)) ...[
-                  if (AppStorage.shared.supported) ...[
-                    const _AppSectionLabel('数据存储'),
-                    const StorageSettings(),
+                ),
+              _AppSwitchRow(
+                label: '显示帧数',
+                subtitle: '实时显示 UI、栅格耗时、低帧和显示器刷新预算',
+                value: state.showFrameStats,
+                onChanged: (bool value) =>
+                    unawaited(state.setShowFrameStats(value)),
+              ),
+              _AppSettingRow(
+                label: '音频设备',
+                subtitle: '查看当前音频输出端点和音频会话详情',
+                trailing: SpringOutlinedButton(
+                  key: const ValueKey('open-audio-device-info'),
+                  onPressed: () =>
+                      unawaited(showAudioDeviceInfoDialog(context)),
+                  child: const TrText('查看'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+      if (show(_SettingsCategory.account)) ...[
+        const _AppSectionLabel('账户'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              settingsSearchTile(
+                context,
+                key: const ValueKey('music-platform-settings'),
+                title: '音乐平台', // i18n:key
+                subtitle: state.musicProvider.name,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (state.musicProvider.experimental)
+                      const ExperimentalMusicBadge(),
+                    const SizedBox(width: 8),
+                    const Icon(Icons.chevron_right_rounded),
                   ],
-                  const _AppSectionLabel('歌词'),
-                  LyricsCacheSettings(
-                    onClear: state.catalog.clearLyricsCache,
-                    onCount: state.catalog.countLyricsCache,
-                  ),
-                  const _AppSectionLabel('下载'),
-                  PlaybackCacheSettings(controller: state.playbackCache),
-                  const SizedBox(height: SettingsSpacing.groupGap),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        _AppSettingRow(
-                          label: '下载音质',
-                          subtitle: state.audioQualityDetail(
-                            state.downloadQuality,
-                          ),
-                          trailing: KeyedSubtree(
-                            key: ValueKey<AudioQuality>(state.downloadQuality),
-                            child: SettingsChoice<AudioQuality>(
-                              key: const ValueKey('download-quality'),
-                              value: state.downloadQuality,
-                              items: <DropdownMenuItem<AudioQuality>>[
-                                for (final AudioQuality quality
-                                    in AudioQuality.values)
-                                  DropdownMenuItem<AudioQuality>(
-                                    value: quality,
-                                    child: TrText(
-                                      state.audioQualityLabel(quality),
-                                    ),
-                                  ),
-                              ],
-                              onChanged: (AudioQuality? value) {
-                                if (value != null) {
-                                  unawaited(state.setDownloadQuality(value));
-                                }
-                              },
-                            ),
-                          ),
-                        ),
-                        _AppSettingRow(
-                          label: '下载任务',
-                          subtitle: '查看进度、取消或重试下载',
-                          trailing: AnimatedBuilder(
-                            animation: state.downloadManager,
-                            builder: (BuildContext context, Widget? child) {
-                              final int active =
-                                  state.downloadManager.activeCount;
-                              final int done =
-                                  state.downloadManager.completedCount;
-                              return Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Text(
-                                    context.tr(
-                                      active > 0 ? '$active 进行中' : '$done 已完成',
-                                    ),
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: apple.secondaryLabel,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  SpringTextButton(
-                                    key: const ValueKey('open-download-queue'),
-                                    onPressed: () =>
-                                        showDownloadQueueSheet(context, state),
-                                    child: const TrText('查看'),
-                                  ),
-                                ],
-                              );
-                            },
-                          ),
-                        ),
-                        if (onOpenLocalMusic != null)
-                          AnimatedBuilder(
-                            animation: state.localLibrary,
-                            builder: (BuildContext context, Widget? child) {
-                              final int count =
-                                  state.localLibrary.availableCount;
-                              return _AppSettingRow(
-                                label: '本地音乐',
-                                subtitle: count == 0
-                                    ? '下载和导入的歌曲会保存在这里'
-                                    : '$count 首 · ${formatBytes(state.localLibrary.totalBytes)}',
-                                trailing: SpringTextButton(
-                                  key: const ValueKey(
-                                    'open-local-music-settings',
-                                  ),
-                                  onPressed: onOpenLocalMusic,
-                                  child: const TrText('管理'),
-                                ),
-                              );
-                            },
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-                if (show(_SettingsCategory.interaction)) ...[
-                  const _AppSectionLabel('交互'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        if (!kIsWeb &&
-                            (defaultTargetPlatform == TargetPlatform.windows ||
-                                defaultTargetPlatform == TargetPlatform.linux ||
-                                defaultTargetPlatform == TargetPlatform.macOS))
-                          _AppSwitchRow(
-                            key: const ValueKey('minimize-to-taskbar-switch'),
-                            label: '关闭后最小化到系统托盘',
-                            subtitle: '关闭窗口时不退出程序，在系统托盘保持后台运行与控制',
-                            value: state.minimizeToTaskbarOnClose,
-                            onChanged: (bool value) => unawaited(
-                              state.setMinimizeToTaskbarOnClose(value),
-                            ),
-                          ),
-                        if (!kIsWeb &&
-                            (defaultTargetPlatform == TargetPlatform.windows ||
-                                defaultTargetPlatform == TargetPlatform.linux ||
-                                defaultTargetPlatform == TargetPlatform.macOS))
-                          _AppSettingRow(
-                            key: const ValueKey('desktop-close-action-choice'),
-                            label: '关闭窗口默认行为',
-                            subtitle: state.desktopCloseAction.detail,
-                            trailing: SizedBox(
-                              width: 220,
-                              child: SettingsChoice<DesktopCloseAction>(
-                                value: state.desktopCloseAction,
-                                items: <DropdownMenuItem<DesktopCloseAction>>[
-                                  for (final DesktopCloseAction action
-                                      in DesktopCloseAction.values)
-                                    DropdownMenuItem<DesktopCloseAction>(
-                                      value: action,
-                                      child: Text(context.tr(action.label)),
-                                    ),
-                                ],
-                                onChanged: (DesktopCloseAction? action) {
-                                  if (action != null) {
-                                    unawaited(
-                                      state.setDesktopCloseAction(action),
-                                    );
-                                  }
-                                },
-                              ),
-                            ),
-                          ),
-                        if (state.deviceIsTelevision ||
-                            state.surface == AppSurface.tv)
-                          _AppSwitchRow(
-                            key: const ValueKey('tv-exit-action'),
-                            label: '电视端双击返回退到后台',
-                            subtitle: state.tvExitAction.detail,
-                            value:
-                                state.tvExitAction == TvExitAction.background,
-                            onChanged: (bool value) => unawaited(
-                              state.setTvExitAction(
-                                value
-                                    ? TvExitAction.background
-                                    : TvExitAction.exit,
-                              ),
-                            ),
-                          ),
-                        _AppSwitchRow(
-                          label: '震动反馈',
-                          subtitle: '点击可操作的元素和拖动进度条、数值条时反馈',
-                          value: state.hapticsEnabled,
-                          onChanged: (bool value) =>
-                              unawaited(state.setHapticsEnabled(value)),
-                        ),
-                        if (defaultTargetPlatform == TargetPlatform.iOS ||
-                            defaultTargetPlatform == TargetPlatform.android)
-                          _AppSliderRow(
-                            label: '震动强度',
-                            valueText:
-                                '${(state.hapticIntensity * 100).round()}%',
-                            value: state.hapticIntensity.clamp(0.0, 1.0),
-                            min: 0,
-                            max: 1,
-                            divisions: 20,
-                            onChanged: state.hapticsEnabled
-                                ? (double value) =>
-                                      unawaited(state.setHapticIntensity(value))
-                                : null,
-                          ),
-                        _AppSliderRow(
-                          label: '歌词控件自动隐藏',
-                          valueText:
-                              '${state.lyricControlsSeconds.toStringAsFixed(1)} 秒',
-                          subtitle: '闲置一会儿后收起歌词页的控件',
-                          value: state.lyricControlsSeconds.clamp(1.0, 10.0),
-                          min: 1,
-                          max: 10,
-                          divisions: 18,
-                          onChanged: (double value) =>
-                              unawaited(state.setLyricControlsSeconds(value)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const _AppSectionLabel('快捷键'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: AppleListTile(
-                      padding: SettingsSpacing.rowPadding,
-                      minHeight: SettingsSpacing.rowMinHeight,
-                      key: const ValueKey('open-shortcut-settings'),
-                      title: context.tr('快捷键设置'),
-                      subtitle: context.tr('自定义播放控制的键盘快捷键'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => SettingsDetailHost.open(
-                        context,
-                        page: (_) => ShortcutSettingsPage(state: state),
-                        view: (_) => ShortcutSettingsView(state: state),
+                ),
+                onTap: () => unawaited(showAppLoginDialog(context, state)),
+              ),
+              _AppSettingRow(
+                label: state.isGuest ? '游客' : state.user.name,
+                labelMaxLines: 1,
+                subtitle: state.isGuest
+                    ? '登录后同步歌单和每日推荐'
+                    : state.user.vipLabel ?? '普通用户',
+                trailing: state.isGuest
+                    ? SpringFilledButton(
+                        onPressed: () =>
+                            unawaited(showAppLoginDialog(context, state)),
+                        child: const TrText('登录'),
+                      )
+                    : SpringTextButton(
+                        onPressed: state.signOut,
+                        child: const TrText('退出登录'),
                       ),
-                    ),
+              ),
+              if (state.musicAuthenticationMethods.contains('exportCookie'))
+                _AppSettingRow(
+                  label: '导出 Cookie',
+                  subtitle: state.isGuest
+                      ? '登录后可导出当前平台登录 Cookie'
+                      : '复制当前平台登录 Cookie 到剪贴板',
+                  trailing: SpringOutlinedButton(
+                    key: const ValueKey('export-session-cookie'),
+                    onPressed: state.isGuest
+                        ? null
+                        : () => unawaited(_copySessionCookie(context, state)),
+                    child: const TrText('复制'),
                   ),
-                ],
-                if (show(_SettingsCategory.lyrics)) ...[
-                  const _AppSectionLabel('歌词'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        if (!kIsWeb &&
-                            (defaultTargetPlatform == TargetPlatform.windows ||
-                                defaultTargetPlatform == TargetPlatform.macOS ||
-                                defaultTargetPlatform ==
-                                    TargetPlatform.linux)) ...[
-                          _AppSwitchRow(
-                            key: const ValueKey('floating-lyrics-switch'),
-                            label: '悬浮歌词',
-                            subtitle: '在桌面上显示可拖动的歌词窗口',
-                            value: state.floatingLyricsEnabled,
-                            onChanged: (bool value) => unawaited(
-                              state.setFloatingLyricsEnabled(value),
-                            ),
-                          ),
-                          if (state.floatingLyricsEnabled)
-                            _AppSwitchRow(
-                              key: const ValueKey(
-                                'floating-lyrics-lock-switch',
-                              ),
-                              label: '锁定悬浮歌词',
-                              subtitle: '锁定位置并穿透鼠标点击，关闭后可再次拖动',
-                              value: state.floatingLyricsLocked,
-                              onChanged: (bool value) => unawaited(
-                                state.setFloatingLyricsLocked(value),
-                              ),
-                            ),
-                          if (!kIsWeb &&
-                              defaultTargetPlatform == TargetPlatform.windows)
-                            _AppSwitchRow(
-                              key: const ValueKey('desktop-lyrics-switch'),
-                              label: '桌面歌词',
-                              subtitle: '把歌词固定在壁纸上，位于其他窗口下方；左侧把手可拖动位置',
-                              value: state.desktopLyricsEnabled,
-                              onChanged: (bool value) => unawaited(
-                                state.setDesktopLyricsEnabled(value),
-                              ),
-                            ),
-                          _AppSettingRow(
-                            label: '歌词窗口行数',
-                            subtitle: '悬浮和桌面歌词显示的行数',
-                            trailing: SizedBox(
-                              width: 104,
-                              child: SettingsChoice<int>(
-                                key: const ValueKey('lyrics-overlay-lines'),
-                                value: state.lyricsOverlayLines,
-                                items: <DropdownMenuItem<int>>[
-                                  for (
-                                    int lines = kLyricsOverlayMinLines;
-                                    lines <= kLyricsOverlayMaxLines;
-                                    lines++
-                                  )
-                                    DropdownMenuItem<int>(
-                                      value: lines,
-                                      child: Text(context.tr('$lines 行')),
-                                    ),
-                                ],
-                                onChanged: (int? value) {
-                                  if (value == null) return;
-                                  unawaited(state.setLyricsOverlayLines(value));
-                                },
-                              ),
-                            ),
-                          ),
-                        ],
-                        _AppSwitchRow(
-                          key: const ValueKey('lyric-romanization-switch'),
-                          label: '显示罗马音',
-                          subtitle: '仅在歌词文件或插件提供罗马音时显示',
-                          value: state.showLyricRomanization,
-                          onChanged: (value) =>
-                              unawaited(state.setShowLyricRomanization(value)),
-                        ),
-                        _AppSwitchRow(
-                          label: '歌词模糊',
-                          subtitle: '距离当前歌词越远，模糊越强；手动浏览时渐隐',
-                          value: state.lyricBlurEnabled,
-                          onChanged: (bool value) =>
-                              unawaited(state.setLyricBlurEnabled(value)),
-                        ),
-                        _AppSliderRow(
-                          key: const ValueKey('lyric-line-spacing'),
-                          label: '歌词行间距',
-                          valueText: '${state.lyricLineSpacing.round()} dp',
-                          subtitle: '正在播放和悬浮歌词使用相同的行间距',
-                          value: state.lyricLineSpacing,
-                          min: kLyricsLineSpacingMin,
-                          max: kLyricsLineSpacingMax,
-                          divisions: 24,
-                          onChanged: (double value) =>
-                              unawaited(state.setLyricLineSpacing(value)),
-                        ),
-                        _AppSliderRow(
-                          label: '歌词模糊强度',
-                          valueText:
-                              '${(state.lyricBlurIntensity * 100).round()}%',
-                          subtitle: '0% 最清晰，100% 为默认强度',
-                          value: state.lyricBlurIntensity,
-                          min: 0,
-                          max: 1,
-                          divisions: 20,
-                          onChanged: state.lyricBlurEnabled
-                              ? (double value) => unawaited(
-                                  state.setLyricBlurIntensity(value),
-                                )
-                              : null,
-                        ),
-                        _AppSwitchRow(
-                          key: const ValueKey('system-media-lyrics-switch'),
-                          label: '系统媒体控件显示歌词',
-                          subtitle: '通知、锁屏和灵动岛显示当前这一句，关闭后显示歌手',
-                          value: state.systemMediaLyrics,
-                          onChanged: (bool value) =>
-                              unawaited(state.setSystemMediaLyrics(value)),
-                        ),
-                        _AppSliderRow(
-                          label: '手动浏览后恢复跟随',
-                          valueText:
-                              '${state.lyricResumeSeconds.toStringAsFixed(1)} 秒',
-                          subtitle: '松开手后多久回到当前行',
-                          value: state.lyricResumeSeconds.clamp(1.0, 10.0),
-                          min: 1,
-                          max: 10,
-                          divisions: 18,
-                          onChanged: (double value) =>
-                              unawaited(state.setLyricResumeSeconds(value)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                if (show(_SettingsCategory.playback)) ...[
-                  const _AppSectionLabel('滚动'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        _AppSliderRow(
-                          label: '滚动惯性',
-                          valueText:
-                              '${(state.scrollRetention * 100).round()}%',
-                          subtitle: '85–98%；数值越高，松手后滑行越久、越远',
-                          value: state.scrollRetention,
-                          min: ScrollMotion.minRetention,
-                          max: ScrollMotion.maxRetention,
-                          divisions: 13,
-                          onChanged: (double value) =>
-                              unawaited(state.setScrollRetention(value)),
-                          action: SpringTextButton(
-                            onPressed: () => unawaited(
-                              state.setScrollRetention(
-                                ScrollMotion.defaultRetention,
-                              ),
-                            ),
-                            child: const TrText('恢复默认'),
-                          ),
-                        ),
-                        _AppSliderRow(
-                          label: '滚动加速度',
-                          valueText:
-                              '${(state.scrollAcceleration * 100).round()}%',
-                          subtitle: '50–300%；数值越高，滚轮和连续甩动提速越明显',
-                          value: state.scrollAcceleration,
-                          min: ScrollMotion.minAcceleration,
-                          max: ScrollMotion.maxAcceleration,
-                          divisions: 25,
-                          onChanged: (double value) =>
-                              unawaited(state.setScrollAcceleration(value)),
-                          action: SpringTextButton(
-                            onPressed: () => unawaited(
-                              state.setScrollAcceleration(
-                                ScrollMotion.defaultAcceleration,
-                              ),
-                            ),
-                            child: const TrText('恢复默认'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                if (show(_SettingsCategory.performance)) ...[
-                  const _AppSectionLabel('性能'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        _AppSettingRow(
-                          label: '动画帧预算',
-                          subtitle: '按当前显示器刷新率计算每帧预算',
-                          trailing: Text(
-                            '${frameBudget.toStringAsFixed(2)} ms',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: apple.secondaryLabel,
-                              fontFeatures: const <FontFeature>[
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const _AppSectionLabel('调试'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        _AppSwitchRow(
-                          label: '启用开发者控制台',
-                          subtitle: '运行 Lua、检查播放状态和查看调试日志',
-                          value: state.developerConsoleEnabled,
-                          onChanged: (bool value) => unawaited(
-                            state.setDeveloperConsoleEnabled(value),
-                          ),
-                        ),
-                        _AppSettingRow(
-                          key: const ValueKey('lua-vm-instruction-limit-row'),
-                          label: 'Lua VM 最大指令数',
-                          subtitle: '默认 250000，最小 10000，输入 -1 表示无限制',
-                          trailing: SpringOutlinedButton(
-                            key: const ValueKey(
-                              'lua-vm-instruction-limit-edit',
-                            ),
-                            onPressed: () async {
-                              final value = await showDialog<int>(
-                                context: context,
-                                builder: (_) => _LuaVmInstructionLimitDialog(
-                                  initial: state.luaVmInstructionLimit,
-                                ),
-                              );
-                              if (value != null) {
-                                await state.setLuaVmInstructionLimit(value);
-                              }
-                            },
-                            child: Text(
-                              state.luaVmInstructionLimit ==
-                                      kLuaVmInstructionLimitUnlimited
-                                  ? context.tr('无限制')
-                                  : '${state.luaVmInstructionLimit}',
-                            ),
-                          ),
-                        ),
-                        if (state.developerConsoleEnabled)
-                          _AppSettingRow(
-                            label: 'Lua 开发者控制台',
-                            subtitle: 'Lua 表达式、调试指令和实时日志',
-                            trailing: Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                SpringOutlinedButton(
-                                  key: const ValueKey('open-developer-console'),
-                                  onPressed: () => SettingsDetailHost.open(
-                                    context,
-                                    page: (_) =>
-                                        DeveloperConsolePage(state: state),
-                                    view: (_) =>
-                                        DeveloperConsoleView(state: state),
-                                  ),
-                                  child: const TrText('打开'),
-                                ),
-                                if (supportsConsoleWindow &&
-                                    ConsoleWindowController.instance != null)
-                                  SpringOutlinedButton(
-                                    key: const ValueKey('open-console-window'),
-                                    onPressed: () async {
-                                      try {
-                                        await ConsoleWindowController.instance
-                                            ?.open();
-                                      } catch (error, stack) {
-                                        AppLog.shared.record(
-                                          'console window: $error\n$stack',
-                                        );
-                                        if (context.mounted) {
-                                          ScaffoldMessenger.of(
-                                            context,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                context.tr(
-                                                  '无法打开独立窗口，请在应用内打开控制台。',
-                                                ),
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                      }
-                                    },
-                                    child: const TrText('独立窗口'),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        _AppSwitchRow(
-                          label: '显示帧数',
-                          subtitle: '实时显示 UI、栅格耗时、低帧和显示器刷新预算',
-                          value: state.showFrameStats,
-                          onChanged: (bool value) =>
-                              unawaited(state.setShowFrameStats(value)),
-                        ),
-                        _AppSettingRow(
-                          label: '音频设备',
-                          subtitle: '查看当前音频输出端点和音频会话详情',
-                          trailing: SpringOutlinedButton(
-                            key: const ValueKey('open-audio-device-info'),
-                            onPressed: () =>
-                                unawaited(showAudioDeviceInfoDialog(context)),
-                            child: const TrText('查看'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                if (show(_SettingsCategory.account)) ...[
-                  const _AppSectionLabel('账户'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        AppleListTile(
-                          padding: SettingsSpacing.rowPadding,
-                          minHeight: SettingsSpacing.rowMinHeight,
-                          key: const ValueKey('music-platform-settings'),
-                          title: context.tr('音乐平台'),
-                          subtitle: state.musicProvider.name,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (state.musicProvider.experimental)
-                                const ExperimentalMusicBadge(),
-                              const SizedBox(width: 8),
-                              const Icon(Icons.chevron_right_rounded),
-                            ],
-                          ),
-                          onTap: () =>
-                              unawaited(showAppLoginDialog(context, state)),
-                        ),
-                        _AppSettingRow(
-                          label: state.isGuest ? '游客' : state.user.name,
-                          labelMaxLines: 1,
-                          subtitle: state.isGuest
-                              ? '登录后同步歌单和每日推荐'
-                              : state.user.vipLabel ?? '普通用户',
-                          trailing: state.isGuest
-                              ? SpringFilledButton(
-                                  onPressed: () => unawaited(
-                                    showAppLoginDialog(context, state),
-                                  ),
-                                  child: const TrText('登录'),
-                                )
-                              : SpringTextButton(
-                                  onPressed: state.signOut,
-                                  child: const TrText('退出登录'),
-                                ),
-                        ),
-                        if (state.musicAuthenticationMethods.contains(
-                          'exportCookie',
-                        ))
-                          _AppSettingRow(
-                            label: '导出 Cookie',
-                            subtitle: state.isGuest
-                                ? '登录后可导出当前平台登录 Cookie'
-                                : '复制当前平台登录 Cookie 到剪贴板',
-                            trailing: SpringOutlinedButton(
-                              key: const ValueKey('export-session-cookie'),
-                              onPressed: state.isGuest
-                                  ? null
-                                  : () => unawaited(
-                                      _copySessionCookie(context, state),
-                                    ),
-                              child: const TrText('复制'),
-                            ),
-                          ),
-                        _AppSettingRow(
-                          label: 'Discord Rich Presence',
-                          subtitle: state.discordClientId.isEmpty
-                              ? '填写 Discord 应用 ID 后显示歌曲与进度'
-                              : state.discordRpcEnabled
-                              ? '已启用 · 桌面端显示当前播放'
-                              : '已配置但未启用',
-                          trailing: state.discordClientId.isEmpty
-                              ? SpringOutlinedButton(
-                                  onPressed: () => unawaited(
-                                    _editDiscordRpc(context, state),
-                                  ),
-                                  child: const TrText('配置'),
-                                )
-                              : Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    SpringOutlinedButton(
-                                      key: const ValueKey(
-                                        'edit-discord-client-id',
-                                      ),
-                                      onPressed: () => unawaited(
-                                        _editDiscordRpc(context, state),
-                                      ),
-                                      child: const TrText('编辑'),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Switch(
-                                      key: const ValueKey(
-                                        'discord-rpc-enabled',
-                                      ),
-                                      value: state.discordRpcEnabled,
-                                      onChanged: (value) => unawaited(
-                                        state.setDiscordRpcEnabled(value),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const _AppSectionLabel('扩展'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: AppleListTile(
-                      padding: SettingsSpacing.rowPadding,
-                      minHeight: SettingsSpacing.rowMinHeight,
-                      key: const ValueKey('open-plugin-manager'),
-                      title: context.tr('插件管理'),
-                      subtitle: context.tr('导入 ZIP、启用或卸载 Lua 音乐平台'),
-                      leading: AppleIconTile(
-                        icon: Icons.extension_rounded,
-                        color: apple.accent,
-                      ),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => SettingsDetailHost.open(
-                        context,
-                        page: (_) => PluginManagerPage(state: state),
-                        view: (_) => PluginManagerView(state: state),
-                      ),
-                    ),
-                  ),
-                  if (state.pluginManager.pluginSettings.isNotEmpty ||
-                      state.pluginManager.pluginPages.isNotEmpty)
-                    LuaPluginSettingsSection(state: state),
-                ],
-                if (show(_SettingsCategory.network)) ...[
-                  const _AppSectionLabel('网络代理'),
-                  if (kIsWeb)
-                    const WebEgressSettingsSection()
-                  else
-                    _NetworkProxySection(state: state),
-                  const _AppSectionLabel('应用更新'),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: _AppSwitchRow(
-                      key: const ValueKey('update-gh-proxy'),
-                      label: '通过 gh-proxy.com 下载更新',
-                      subtitle: '中国大陆网络更稳定；关闭后直接从 GitHub 下载',
-                      value: state.ghProxyEnabled,
-                      onChanged: (bool value) =>
-                          unawaited(state.setGhProxyEnabled(value)),
-                    ),
-                  ),
-                ],
-                if (show(_SettingsCategory.about)) ...[
-                  const _AppSectionLabel('关于'),
-                  AppleGroupedCard(
-                    key: const ValueKey('free-open-source-declaration'),
-                    margin: EdgeInsets.zero,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                ),
+              _AppSettingRow(
+                label: 'Discord Rich Presence',
+                subtitle: state.discordClientId.isEmpty
+                    ? '填写 Discord 应用 ID 后显示歌曲与进度'
+                    : state.discordRpcEnabled
+                    ? '已启用 · 桌面端显示当前播放'
+                    : '已配置但未启用',
+                trailing: state.discordClientId.isEmpty
+                    ? SpringOutlinedButton(
+                        onPressed: () =>
+                            unawaited(_editDiscordRpc(context, state)),
+                        child: const TrText('配置'),
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          Text(
-                            context.tr('Lazer是免费开源软件，如果你是付费买了这个播放器的，那么你被骗了。'),
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              color: apple.label,
-                              fontWeight: FontWeight.w700,
-                            ),
+                          SpringOutlinedButton(
+                            key: const ValueKey('edit-discord-client-id'),
+                            onPressed: () =>
+                                unawaited(_editDiscordRpc(context, state)),
+                            child: const TrText('编辑'),
                           ),
-                          const SizedBox(height: 14),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(
-                              12 * AppleShape.scaleOf(context),
-                            ),
-                            child: Image.asset(
-                              'assets/antiresell.png',
-                              width: double.infinity,
-                              fit: BoxFit.cover,
-                              filterQuality: FilterQuality.medium,
-                            ),
+                          const SizedBox(width: 8),
+                          Switch(
+                            key: const ValueKey('discord-rpc-enabled'),
+                            value: state.discordRpcEnabled,
+                            onChanged: (value) =>
+                                unawaited(state.setDiscordRpcEnabled(value)),
                           ),
                         ],
                       ),
+              ),
+            ],
+          ),
+        ),
+        const _AppSectionLabel('扩展'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: settingsSearchTile(
+            context,
+            key: const ValueKey('open-plugin-manager'),
+            title: '插件管理', // i18n:key
+            subtitle: '导入 ZIP、启用或卸载 Lua 音乐平台', // i18n:key
+            leading: AppleIconTile(
+              icon: Icons.extension_rounded,
+              color: apple.accent,
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => SettingsDetailHost.open(
+              context,
+              page: (_) => PluginManagerPage(state: state),
+              view: (_) => PluginManagerView(state: state),
+            ),
+          ),
+        ),
+        if (state.pluginManager.pluginSettings.isNotEmpty ||
+            state.pluginManager.pluginPages.isNotEmpty)
+          LuaPluginSettingsSection(state: state),
+      ],
+      if (show(_SettingsCategory.network)) ...[
+        const _AppSectionLabel('网络代理'),
+        if (kIsWeb)
+          const SettingsSearchItem([
+            'Web 出口 IP',
+            '音乐服务识别的客户端 IP 所属国家或地区，默认中国大陆',
+          ], child: WebEgressSettingsSection())
+        else
+          _NetworkProxySection(state: state),
+        const _AppSectionLabel('应用更新'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: _AppSwitchRow(
+            key: const ValueKey('update-gh-proxy'),
+            label: '通过 gh-proxy.com 下载更新',
+            subtitle: '中国大陆网络更稳定；关闭后直接从 GitHub 下载',
+            value: state.ghProxyEnabled,
+            onChanged: (bool value) =>
+                unawaited(state.setGhProxyEnabled(value)),
+          ),
+        ),
+      ],
+      if (show(_SettingsCategory.about)) ...[
+        const _AppSectionLabel('关于'),
+        SettingsSearchItem(
+          const ['Lazer是免费开源软件，如果你是付费买了这个播放器的，那么你被骗了。'],
+          child: AppleGroupedCard(
+            key: const ValueKey('free-open-source-declaration'),
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    context.tr('Lazer是免费开源软件，如果你是付费买了这个播放器的，那么你被骗了。'),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: apple.label,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                   const SizedBox(height: 14),
-                  AppleGroupedCard(
-                    margin: EdgeInsets.zero,
-                    child: Column(
-                      children: <Widget>[
-                        _VersionSecretTile(state: state),
-                        AppleListTile(
-                          padding: SettingsSpacing.rowPadding,
-                          minHeight: SettingsSpacing.rowMinHeight,
-                          key: const ValueKey('open-github-project'),
-                          title: context.tr('GitHub 项目'),
-                          subtitle: UpdateChecker.repositoryUrl,
-                          trailing: const Icon(Icons.open_in_new_rounded),
-                          onTap: () =>
-                              unawaited(_openProjectRepository(context)),
-                        ),
-                        AppleListTile(
-                          padding: SettingsSpacing.rowPadding,
-                          minHeight: SettingsSpacing.rowMinHeight,
-                          key: const ValueKey('export-logs'),
-                          title: context.tr('导出日志'),
-                          subtitle: context.tr('保存运行日志与播放诊断信息'),
-                          trailing: const Icon(Icons.file_download_outlined),
-                          onTap: () => unawaited(exportLogs(context, state)),
-                        ),
-                        _AppSettingRow(
-                          label: '检查更新',
-                          subtitle: '从 GitHub 获取最新版本',
-                          trailing: state.updateChecking
-                              ? const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : SpringOutlinedButton(
-                                  onPressed: () => unawaited(
-                                    checkUpdatesFromSettings(context, state),
-                                  ),
-                                  child: const TrText('检查更新'),
-                                ),
-                        ),
-                        if (state.skippedUpdateVersion != null)
-                          _AppSettingRow(
-                            label: context.tr(
-                              '已跳过 v${state.skippedUpdateVersion}',
-                            ),
-                            subtitle: '自动提醒不再提示这个版本',
-                            trailing: SpringTextButton(
-                              onPressed: () =>
-                                  unawaited(state.clearSkippedUpdate()),
-                              child: const TrText('恢复提醒'),
-                            ),
-                          ),
-                      ],
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      12 * AppleShape.scaleOf(context),
+                    ),
+                    child: Image.asset(
+                      'assets/antiresell.png',
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      filterQuality: FilterQuality.medium,
                     ),
                   ),
                 ],
-              ],
+              ),
             ),
-          ],
+          ),
         ),
-      ),
-    );
+        const SizedBox(height: 14),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              SettingsSearchItem([
+                'Lazer',
+                '版本',
+                'version',
+                'バージョン',
+                BuildInfo.displayVersion,
+                '提交 ${BuildInfo.shortCommit}',
+              ], child: _VersionSecretTile(state: state)),
+              settingsSearchTile(
+                context,
+                key: const ValueKey('open-github-project'),
+                title: 'GitHub 项目', // i18n:key
+                subtitle: UpdateChecker.repositoryUrl,
+                trailing: const Icon(Icons.open_in_new_rounded),
+                onTap: () => unawaited(_openProjectRepository(context)),
+              ),
+              settingsSearchTile(
+                context,
+                key: const ValueKey('export-logs'),
+                title: '导出日志', // i18n:key
+                subtitle: '保存运行日志与播放诊断信息', // i18n:key
+                trailing: const Icon(Icons.file_download_outlined),
+                onTap: () => unawaited(exportLogs(context, state)),
+              ),
+              _AppSettingRow(
+                label: '检查更新',
+                subtitle: '从 GitHub 获取最新版本',
+                trailing: state.updateChecking
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : SpringOutlinedButton(
+                        onPressed: () =>
+                            unawaited(checkUpdatesFromSettings(context, state)),
+                        child: const TrText('检查更新'),
+                      ),
+              ),
+              if (state.skippedUpdateVersion != null)
+                _AppSettingRow(
+                  label: '已跳过 v${state.skippedUpdateVersion}',
+                  subtitle: '自动提醒不再提示这个版本',
+                  trailing: SpringTextButton(
+                    onPressed: () => unawaited(state.clearSkippedUpdate()),
+                    child: const TrText('恢复提醒'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ];
   }
 }
 
@@ -2196,9 +2019,11 @@ Future<void> _editDiscordRpc(BuildContext context, AppState state) async {
   await state.setDiscordClientId(value);
 }
 
-class _AppSectionLabel extends StatelessWidget {
+class _AppSectionLabel extends StatelessWidget
+    implements SettingsSearchHeading {
   const _AppSectionLabel(this.label);
 
+  @override
   final String label;
 
   @override
@@ -2227,7 +2052,7 @@ class _AppSettingRow extends SettingsRow {
   });
 }
 
-class _AppSwitchRow extends StatelessWidget {
+class _AppSwitchRow extends StatelessWidget implements SettingsSearchLabel {
   const _AppSwitchRow({
     super.key,
     required this.label,
@@ -2236,7 +2061,9 @@ class _AppSwitchRow extends StatelessWidget {
     required this.onChanged,
   });
 
+  @override
   final String label;
+  @override
   final String subtitle;
   final bool value;
   final ValueChanged<bool>? onChanged;
@@ -2484,7 +2311,7 @@ class _AudioDeviceDialogState extends State<_AudioDeviceDialog>
   }
 }
 
-class _AppSliderRow extends StatelessWidget {
+class _AppSliderRow extends StatelessWidget implements SettingsSearchLabel {
   const _AppSliderRow({
     super.key,
     required this.label,
@@ -2498,8 +2325,10 @@ class _AppSliderRow extends StatelessWidget {
     this.action,
   });
 
+  @override
   final String label;
   final String valueText;
+  @override
   final String? subtitle;
   final double value;
   final double min;
@@ -2772,7 +2601,8 @@ class _BackgroundImageCropDialogState
   }
 }
 
-class _BackgroundPreferences extends StatelessWidget {
+class _BackgroundPreferences extends StatelessWidget
+    implements SettingsSearchSection {
   const _BackgroundPreferences({
     required this.state,
     required this.player,
@@ -2783,7 +2613,15 @@ class _BackgroundPreferences extends StatelessWidget {
   final Future<String?> Function()? picker;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Column(children: _rows(context));
+
+  @override
+  Widget? search(BuildContext context, SettingsSearchFilter filter) {
+    final rows = filter.select(context, _rows(context));
+    return rows.isEmpty ? null : Column(children: rows);
+  }
+
+  List<Widget> _rows(BuildContext context) {
     final mode = _availableBackgroundMode(
       player ? state.playerBackground : state.backgroundMode,
     );
@@ -2802,222 +2640,218 @@ class _BackgroundPreferences extends StatelessWidget {
         : state.backgroundImagePath;
     final bool hasCustomImage =
         mode == AppBackgroundMode.customImage && imagePath != null;
-    return Column(
-      children: [
-        if (player)
-          _AppSettingRow(
-            label: '正在播放页面',
-            subtitle: mode.detail,
-            trailing: SettingsChoice<AppBackgroundMode>(
-              key: const ValueKey('player-background-mode'),
-              value: mode,
-              items: [
-                for (final option in AppBackgroundMode.values.where(
-                  (mode) =>
-                      mode != AppBackgroundMode.windowsMica ||
-                      supportsWindowsMica,
-                ))
-                  DropdownMenuItem(value: option, child: TrText(option.label)),
-              ],
-              onChanged: (value) {
-                if (value == null) return;
-                if (value == AppBackgroundMode.customImage &&
-                    state.playerBackgroundImagePath == null) {
-                  unawaited(_pickBackgroundImage(context, state, picker, true));
-                } else {
-                  unawaited(state.setPlayerBackground(value));
-                }
-              },
-            ),
+    return [
+      if (player)
+        _AppSettingRow(
+          label: '正在播放页面',
+          subtitle: mode.detail,
+          trailing: SettingsChoice<AppBackgroundMode>(
+            key: const ValueKey('player-background-mode'),
+            value: mode,
+            items: [
+              for (final option in AppBackgroundMode.values.where(
+                (mode) =>
+                    mode != AppBackgroundMode.windowsMica ||
+                    supportsWindowsMica,
+              ))
+                DropdownMenuItem(value: option, child: TrText(option.label)),
+            ],
+            onChanged: (value) {
+              if (value == null) return;
+              if (value == AppBackgroundMode.customImage &&
+                  state.playerBackgroundImagePath == null) {
+                unawaited(_pickBackgroundImage(context, state, picker, true));
+              } else {
+                unawaited(state.setPlayerBackground(value));
+              }
+            },
           ),
-        if (!player &&
-            mode != AppBackgroundMode.off &&
-            mode != AppBackgroundMode.windowsMica)
-          _AppSwitchRow(
-            key: const ValueKey('background-dark-edge'),
-            label: '背景暗边',
-            subtitle: '在背景四周叠加一层暗角，让上层文字更清晰；关闭后背景色彩更均匀',
-            value: state.backgroundDarkEdgeEnabled,
-            onChanged: mode == AppBackgroundMode.off
-                ? null
-                : (bool value) =>
-                      unawaited(state.setBackgroundDarkEdgeEnabled(value)),
-          ),
-        if (player && mode == AppBackgroundMode.customImage)
-          _AppSettingRow(
-            label: '背景图片',
-            subtitle: '正在播放页面的背景图片',
-            trailing: Wrap(
-              spacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (state.playerBackgroundImagePath != null)
-                  SpringTextButton(
-                    key: const ValueKey('player-background-image-clear'),
-                    onPressed: () async {
-                      final path = state.playerBackgroundImagePath;
-                      await state.setPlayerBackgroundImage(null);
-                      await state.setPlayerBackground(AppBackgroundMode.off);
-                      if (path != state.backgroundImagePath) {
-                        await deleteCustomBackgroundImage(path);
-                      }
-                    },
-                    child: const TrText('移除'),
-                  ),
-                if (state.playerBackgroundImagePath != null)
-                  SpringTextButton(
-                    key: const ValueKey('player-background-image-position'),
-                    onPressed: () => unawaited(
-                      _editBackgroundImageCrop(context, state, player: true),
-                    ),
-                    child: const TrText('调整位置'),
-                  ),
-                SpringOutlinedButton(
-                  key: const ValueKey('player-background-image-pick'),
-                  onPressed: () => unawaited(
-                    _pickBackgroundImage(context, state, picker, true),
-                  ),
-                  child: TrText(
-                    state.playerBackgroundImagePath == null ? '选择图片' : '更换',
-                  ),
-                ),
-              ],
-            ),
-          ),
-        if (mode == AppBackgroundMode.solidColor)
-          _AppSettingRow(
-            label: '背景颜色',
-            subtitle: color == null ? '根据主题色生成' : '自定义',
-            trailing: Wrap(
-              spacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
+        ),
+      if (!player &&
+          mode != AppBackgroundMode.off &&
+          mode != AppBackgroundMode.windowsMica)
+        _AppSwitchRow(
+          key: const ValueKey('background-dark-edge'),
+          label: '背景暗边',
+          subtitle: '在背景四周叠加一层暗角，让上层文字更清晰；关闭后背景色彩更均匀',
+          value: state.backgroundDarkEdgeEnabled,
+          onChanged: mode == AppBackgroundMode.off
+              ? null
+              : (bool value) =>
+                    unawaited(state.setBackgroundDarkEdgeEnabled(value)),
+        ),
+      if (player && mode == AppBackgroundMode.customImage)
+        _AppSettingRow(
+          label: '背景图片',
+          subtitle: '正在播放页面的背景图片',
+          trailing: Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (state.playerBackgroundImagePath != null)
                 SpringTextButton(
-                  onPressed: () =>
-                      unawaited(state.setBackgroundColor(null, player: player)),
-                  child: const TrText('跟随主题色'),
-                ),
-                _AppAccentSwatch(
-                  color: color ?? Theme.of(context).colorScheme.primary,
-                  onTap: () async {
-                    final chosen = await showAppleDialog<Color>(
-                      context: context,
-                      builder: (_) => _AppAccentDialog(
-                        initial: color ?? Theme.of(context).colorScheme.primary,
-                      ),
-                    );
-                    if (chosen != null) {
-                      await state.setBackgroundColor(chosen, player: player);
+                  key: const ValueKey('player-background-image-clear'),
+                  onPressed: () async {
+                    final path = state.playerBackgroundImagePath;
+                    await state.setPlayerBackgroundImage(null);
+                    await state.setPlayerBackground(AppBackgroundMode.off);
+                    if (path != state.backgroundImagePath) {
+                      await deleteCustomBackgroundImage(path);
                     }
                   },
+                  child: const TrText('移除'),
                 ),
-              ],
-            ),
+              if (state.playerBackgroundImagePath != null)
+                SpringTextButton(
+                  key: const ValueKey('player-background-image-position'),
+                  onPressed: () => unawaited(
+                    _editBackgroundImageCrop(context, state, player: true),
+                  ),
+                  child: const TrText('调整位置'),
+                ),
+              SpringOutlinedButton(
+                key: const ValueKey('player-background-image-pick'),
+                onPressed: () => unawaited(
+                  _pickBackgroundImage(context, state, picker, true),
+                ),
+                child: TrText(
+                  state.playerBackgroundImagePath == null ? '选择图片' : '更换',
+                ),
+              ),
+            ],
           ),
-        if (mode == AppBackgroundMode.customImage)
-          _AppSwitchRow(
-            key: ValueKey(
-              player
-                  ? 'player-background-blur-enabled'
-                  : 'background-blur-enabled',
-            ),
-            label: '启用背景模糊',
-            subtitle: '只对自定义图片背景生效，默认关闭',
-            value: player
-                ? state.playerBackgroundBlurEnabled
-                : state.backgroundBlurEnabled,
-            onChanged: hasCustomImage
-                ? (bool value) => unawaited(
-                    state.setBackgroundBlurEnabled(value, player: player),
-                  )
-                : null,
+        ),
+      if (mode == AppBackgroundMode.solidColor)
+        _AppSettingRow(
+          label: '背景颜色',
+          subtitle: color == null ? '根据主题色生成' : '自定义',
+          trailing: Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SpringTextButton(
+                onPressed: () =>
+                    unawaited(state.setBackgroundColor(null, player: player)),
+                child: const TrText('跟随主题色'),
+              ),
+              _AppAccentSwatch(
+                color: color ?? Theme.of(context).colorScheme.primary,
+                onTap: () async {
+                  final chosen = await showAppleDialog<Color>(
+                    context: context,
+                    builder: (_) => _AppAccentDialog(
+                      initial: color ?? Theme.of(context).colorScheme.primary,
+                    ),
+                  );
+                  if (chosen != null) {
+                    await state.setBackgroundColor(chosen, player: player);
+                  }
+                },
+              ),
+            ],
           ),
-        if (mode == AppBackgroundMode.customImage)
-          _AppSliderRow(
-            key: ValueKey(
-              player ? 'player-background-blur' : 'background-blur',
-            ),
-            label: '背景模糊强度',
-            valueText:
-                '${(player ? state.playerBackgroundBlur : state.backgroundBlur).clamp(kBackgroundBlurMin, kBackgroundBlurMax).round()} px',
-            subtitle: '只影响自定义图片背景',
-            value: player ? state.playerBackgroundBlur : state.backgroundBlur,
-            min: kBackgroundBlurMin,
-            max: kBackgroundBlurMax,
-            divisions: 16,
-            onChanged: hasCustomImage
-                ? (double value) =>
-                      unawaited(state.setBackgroundBlur(value, player: player))
-                : null,
+        ),
+      if (mode == AppBackgroundMode.customImage)
+        _AppSwitchRow(
+          key: ValueKey(
+            player
+                ? 'player-background-blur-enabled'
+                : 'background-blur-enabled',
           ),
-        if (mode != AppBackgroundMode.off)
-          _AppSliderRow(
-            key: ValueKey(
-              player ? 'player-background-opacity' : 'background-opacity',
-            ),
-            label: '背景不透明度',
-            subtitle: '只调整背景材质或图片，不影响文字与按钮',
-            valueText:
-                '${((player ? state.playerBackgroundOpacity : state.backgroundOpacity) * 100).round()}%',
-            value: player
-                ? state.playerBackgroundOpacity
-                : state.backgroundOpacity,
-            min: 0,
-            max: 1,
-            divisions: 20,
-            onChanged: (value) =>
-                unawaited(state.setBackgroundOpacity(value, player: player)),
+          label: '启用背景模糊',
+          subtitle: '只对自定义图片背景生效，默认关闭',
+          value: player
+              ? state.playerBackgroundBlurEnabled
+              : state.backgroundBlurEnabled,
+          onChanged: hasCustomImage
+              ? (bool value) => unawaited(
+                  state.setBackgroundBlurEnabled(value, player: player),
+                )
+              : null,
+        ),
+      if (mode == AppBackgroundMode.customImage)
+        _AppSliderRow(
+          key: ValueKey(player ? 'player-background-blur' : 'background-blur'),
+          label: '背景模糊强度',
+          valueText:
+              '${(player ? state.playerBackgroundBlur : state.backgroundBlur).clamp(kBackgroundBlurMin, kBackgroundBlurMax).round()} px',
+          subtitle: '只影响自定义图片背景',
+          value: player ? state.playerBackgroundBlur : state.backgroundBlur,
+          min: kBackgroundBlurMin,
+          max: kBackgroundBlurMax,
+          divisions: 16,
+          onChanged: hasCustomImage
+              ? (double value) =>
+                    unawaited(state.setBackgroundBlur(value, player: player))
+              : null,
+        ),
+      if (mode != AppBackgroundMode.off)
+        _AppSliderRow(
+          key: ValueKey(
+            player ? 'player-background-opacity' : 'background-opacity',
           ),
-        if (mode == AppBackgroundMode.nowPlayingDynamic)
-          _AppSwitchRow(
-            key: ValueKey(
-              player
-                  ? 'player-background-follow-display'
-                  : 'browse-background-follow-display',
-            ),
-            label: '跟随屏幕刷新率',
-            subtitle: player ? '播放背景按当前屏幕刷新率运行' : '浏览背景按当前屏幕刷新率运行',
-            value: stored == 0,
-            onChanged: (value) => unawaited(
-              state.setBackgroundFps(value ? 0 : refresh, player: player),
-            ),
+          label: '背景不透明度',
+          subtitle: '只调整背景材质或图片，不影响文字与按钮',
+          valueText:
+              '${((player ? state.playerBackgroundOpacity : state.backgroundOpacity) * 100).round()}%',
+          value: player
+              ? state.playerBackgroundOpacity
+              : state.backgroundOpacity,
+          min: 0,
+          max: 1,
+          divisions: 20,
+          onChanged: (value) =>
+              unawaited(state.setBackgroundOpacity(value, player: player)),
+        ),
+      if (mode == AppBackgroundMode.nowPlayingDynamic)
+        _AppSwitchRow(
+          key: ValueKey(
+            player
+                ? 'player-background-follow-display'
+                : 'browse-background-follow-display',
           ),
-        if (mode == AppBackgroundMode.nowPlayingDynamic)
-          _AppSliderRow(
-            key: ValueKey(
-              player ? 'player-background-fps' : 'browse-background-fps',
-            ),
-            label: player ? '播放背景帧率' : '浏览背景帧率',
-            valueText: '${shown.round()} fps',
-            value: shown,
-            min: 10,
-            max: refresh,
-            divisions: (refresh - 10).round().clamp(1, 990),
-            subtitle: '最低 10fps；关闭跟随屏幕后可手动调节',
-            onChanged: stored == 0
-                ? null
-                : (value) =>
-                      unawaited(state.setBackgroundFps(value, player: player)),
+          label: '跟随屏幕刷新率',
+          subtitle: player ? '播放背景按当前屏幕刷新率运行' : '浏览背景按当前屏幕刷新率运行',
+          value: stored == 0,
+          onChanged: (value) => unawaited(
+            state.setBackgroundFps(value ? 0 : refresh, player: player),
           ),
-        if (player &&
-            (mode == AppBackgroundMode.nowPlayingDynamic ||
-                mode == AppBackgroundMode.nowPlayingStatic))
-          _AppSliderRow(
-            key: const ValueKey('player-background-quality'),
-            label: '播放背景渲染精度',
-            valueText: '${(state.playerBackgroundQuality * 100).round()}%',
-            value: state.playerBackgroundQuality,
-            min: .1,
-            max: 1,
-            divisions: 18,
-            onChanged:
-                mode == AppBackgroundMode.nowPlayingDynamic ||
-                    mode == AppBackgroundMode.nowPlayingStatic
-                ? (value) => unawaited(state.setPlayerBackgroundQuality(value))
-                : null,
+        ),
+      if (mode == AppBackgroundMode.nowPlayingDynamic)
+        _AppSliderRow(
+          key: ValueKey(
+            player ? 'player-background-fps' : 'browse-background-fps',
           ),
-      ],
-    );
+          label: player ? '播放背景帧率' : '浏览背景帧率',
+          valueText: '${shown.round()} fps',
+          value: shown,
+          min: 10,
+          max: refresh,
+          divisions: (refresh - 10).round().clamp(1, 990),
+          subtitle: '最低 10fps；关闭跟随屏幕后可手动调节',
+          onChanged: stored == 0
+              ? null
+              : (value) =>
+                    unawaited(state.setBackgroundFps(value, player: player)),
+        ),
+      if (player &&
+          (mode == AppBackgroundMode.nowPlayingDynamic ||
+              mode == AppBackgroundMode.nowPlayingStatic))
+        _AppSliderRow(
+          key: const ValueKey('player-background-quality'),
+          label: '播放背景渲染精度',
+          valueText: '${(state.playerBackgroundQuality * 100).round()}%',
+          value: state.playerBackgroundQuality,
+          min: .1,
+          max: 1,
+          divisions: 18,
+          onChanged:
+              mode == AppBackgroundMode.nowPlayingDynamic ||
+                  mode == AppBackgroundMode.nowPlayingStatic
+              ? (value) => unawaited(state.setPlayerBackgroundQuality(value))
+              : null,
+        ),
+    ];
   }
 }
 
@@ -3319,9 +3153,29 @@ class _AppGradientSlider extends StatelessWidget {
   }
 }
 
-class _NetworkProxySection extends StatefulWidget {
-  const _NetworkProxySection({required this.state});
+class _NetworkProxySection extends StatefulWidget
+    implements SettingsSearchSection {
+  const _NetworkProxySection({required this.state, this.filter});
   final AppState state;
+  final SettingsSearchFilter? filter;
+
+  static const _modes = [
+    (ProxyMode.direct, '不使用代理', '直接连接到网络目标'), // i18n:key
+    (ProxyMode.system, '使用系统代理', '遵循操作系统的网络代理设置（默认）'), // i18n:key
+    (ProxyMode.custom, '手动配置代理', '通过指定的 HTTP 或 SOCKS 代理路由外部流量'), // i18n:key
+  ];
+  static const _addressLabel = '代理服务器地址'; // i18n:key
+
+  @override
+  Widget? search(BuildContext context, SettingsSearchFilter filter) {
+    final hasMode = _modes.any((mode) => filter.matches([mode.$2, mode.$3]));
+    final hasAddress =
+        SystemHttpProxy.currentMode == ProxyMode.custom &&
+        filter.matches([_addressLabel, SystemHttpProxy.customEndpoint]);
+    return hasMode || hasAddress
+        ? _NetworkProxySection(state: state, filter: filter)
+        : null;
+  }
 
   @override
   State<_NetworkProxySection> createState() => _NetworkProxySectionState();
@@ -3375,39 +3229,28 @@ class _NetworkProxySectionState extends State<_NetworkProxySection>
         margin: EdgeInsets.zero,
         child: Column(
           children: <Widget>[
-            AppleListTile(
-              key: const ValueKey('network-proxy-direct'),
-              padding: SettingsSpacing.rowPadding,
-              minHeight: SettingsSpacing.rowMinHeight,
-              leading: const Radio<ProxyMode>(value: ProxyMode.direct),
-              title: context.tr('不使用代理'),
-              subtitle: context.tr('直接连接到网络目标'),
-              onTap: () => unawaited(_updateMode(ProxyMode.direct)),
-            ),
-            AppleListTile(
-              key: const ValueKey('network-proxy-system'),
-              padding: SettingsSpacing.rowPadding,
-              minHeight: SettingsSpacing.rowMinHeight,
-              leading: const Radio<ProxyMode>(value: ProxyMode.system),
-              title: context.tr('使用系统代理'),
-              subtitle: context.tr('遵循操作系统的网络代理设置（默认）'),
-              onTap: () => unawaited(_updateMode(ProxyMode.system)),
-            ),
-            AppleListTile(
-              key: const ValueKey('network-proxy-custom'),
-              padding: SettingsSpacing.rowPadding,
-              minHeight: SettingsSpacing.rowMinHeight,
-              leading: const Radio<ProxyMode>(value: ProxyMode.custom),
-              title: context.tr('手动配置代理'),
-              subtitle: context.tr('通过指定的 HTTP 或 SOCKS 代理路由外部流量'),
-              onTap: () => unawaited(_updateMode(ProxyMode.custom)),
-            ),
-            if (_mode == ProxyMode.custom)
+            for (final (mode, title, subtitle) in _NetworkProxySection._modes)
+              if (widget.filter?.matches([title, subtitle]) ?? true)
+                AppleListTile(
+                  key: ValueKey('network-proxy-${mode.name}'),
+                  padding: SettingsSpacing.rowPadding,
+                  minHeight: SettingsSpacing.rowMinHeight,
+                  leading: Radio<ProxyMode>(value: mode),
+                  title: context.tr(title),
+                  subtitle: context.tr(subtitle),
+                  onTap: () => unawaited(_updateMode(mode)),
+                ),
+            if (_mode == ProxyMode.custom &&
+                (widget.filter?.matches([
+                      _NetworkProxySection._addressLabel,
+                      _endpoint,
+                    ]) ??
+                    true))
               AppleListTile(
                 padding: SettingsSpacing.rowPadding,
                 minHeight: SettingsSpacing.rowMinHeight,
                 key: const ValueKey('open-proxy-endpoint-dialog'),
-                title: context.tr('代理服务器地址'),
+                title: context.tr(_NetworkProxySection._addressLabel),
                 subtitle: _endpoint,
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: _editEndpoint,

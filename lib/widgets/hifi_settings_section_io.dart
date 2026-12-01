@@ -12,7 +12,10 @@ import 'spring_buttons.dart';
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
+import '../ui/settings_search.dart';
 
 import '../audio/hifi_controller.dart';
 import '../audio/native/engine_metrics.dart';
@@ -33,10 +36,22 @@ import 'volume_control.dart';
 
 /// Renders the 高保真播放 group: engine status, output device, exclusive/bit-perfect
 /// policy, DSD mode, buffer, equaliser and the live format readout.
-class HifiSettingsSection extends StatefulWidget {
-  const HifiSettingsSection({super.key, required this.state});
+class HifiSettingsSection extends StatefulWidget
+    implements SettingsSearchSection {
+  const HifiSettingsSection({super.key, required this.state}) : _filter = null;
+  const HifiSettingsSection._filtered(this.state, this._filter);
 
   final AppState state;
+  final SettingsSearchFilter? _filter;
+
+  @override
+  Widget? search(BuildContext context, SettingsSearchFilter filter) {
+    // Device discovery starts only when a matching control is mounted.
+    final groups = _HifiGroups(context, state, state.hifi).rows();
+    return filter.select(context, groups).isEmpty
+        ? null
+        : HifiSettingsSection._filtered(state, filter);
+  }
 
   @override
   State<HifiSettingsSection> createState() => _HifiSettingsSectionState();
@@ -84,368 +99,397 @@ class _HifiSettingsSectionState extends State<HifiSettingsSection>
     if (mounted) setState(() {});
   }
 
-  Future<void> _update(HifiSettings next) => widget.state.setHifiSettings(next);
-
   @override
   Widget build(BuildContext context) {
-    final HifiController? hifi = _controller;
-    if (hifi == null) {
-      return Column(
-        children: [
-          const _SectionLabel('高保真播放'),
-          AudioEngineSettings(state: widget.state),
-          EqualizerSettingsEntry(state: widget.state),
-        ],
-      );
-    }
-    final HifiSettings settings = widget.state.hifiSettings;
+    final rows = _HifiGroups(context, widget.state, _controller).rows();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: widget._filter?.select(context, rows) ?? rows,
+    );
+  }
+}
+
+class _HifiGroups {
+  const _HifiGroups(this.context, this.state, this.controller);
+  final BuildContext context;
+  final AppState state;
+  final HifiController? controller;
+
+  Future<void> _update(HifiSettings next) => state.setHifiSettings(next);
+
+  List<Widget> rows() {
+    final common = <Widget>[
+      const _SectionLabel('高保真播放'),
+      SettingsSearchItem([
+        'Hi-Fi',
+        'HiFi',
+        '音频引擎',
+        'Audio Engine',
+        '系统音频引擎',
+        if (defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.linux)
+          '兼容播放 libmpv',
+        if (defaultTargetPlatform != TargetPlatform.iOS) '导入 Audio Engine',
+        if (state.importedEnginePath != null &&
+            defaultTargetPlatform != TargetPlatform.iOS)
+          '恢复内置引擎',
+      ], child: AudioEngineSettings(state: state)),
+      SettingsSearchItem(const [
+        '均衡器',
+        'EQ',
+        'Equalizer',
+      ], child: EqualizerSettingsEntry(state: state)),
+    ];
+    final hifi = controller;
+    if (hifi == null) return common;
+    final HifiSettings settings = state.hifiSettings;
     final bool native = hifi.nativeAvailable;
     final String dspOrder = settings.dspStageOrder
         .map(dspStageLabel)
         .map(context.tr)
         .join(' → ');
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        const _SectionLabel('高保真播放'),
-        AudioEngineSettings(state: widget.state),
-        EqualizerSettingsEntry(state: widget.state),
+    return <Widget>[
+      ...common,
+      AppleGroupedCard(
+        margin: EdgeInsets.zero,
+        child: Column(
+          children: <Widget>[
+            _SettingRow(
+              label: '播放引擎',
+              subtitle: _engineSubtitle(hifi, native),
+              trailing: Text(
+                context.tr(native ? '原生引擎' : '兼容引擎'),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: native
+                      ? AppleSemanticColors.of(context).label
+                      : AppleSemanticColors.of(context).secondaryLabel,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (!native)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Text(
+                  context.tr(hifi.status.nativeReason ?? '原生音频引擎不可用'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: AppleSemanticColors.of(context).secondaryLabel,
+                  ),
+                ),
+              ),
+            if (native && hifi.lastApplyError != null)
+              _WarningRow('音频设置未应用：${hifi.lastApplyError}'),
+            if (native && hifi.dspDeferredUntilNextStream)
+              _WarningRow('DSP 设置已排队，将在下一次打开输出时生效'),
+            if (native && hifi.usesIosSystemRoute) ...<Widget>[
+              const _SettingRow(
+                label: '输出设备',
+                subtitle: 'iOS 管理输出路由；连接 USB DAC 或在控制中心选择耳机、AirPlay 设备',
+                trailing: TrText('系统默认输出设备'),
+              ),
+              const _SettingRow(
+                label: '独占 / 严格 PCM / DoP',
+                subtitle: 'iOS 不支持独占、严格 PCM 或 DoP，使用系统共享输出',
+                trailing: TrText('不支持'),
+              ),
+              _SettingRow(
+                label: '音量',
+                subtitle: '应用音量；系统音量请在控制中心调整',
+                expandControl: true,
+                trailing: VolumeControl(state: state),
+              ),
+            ],
+            if (native && hifi.supportsDevices)
+              _SettingRow(
+                label: '输出设备',
+                subtitle: _deviceSubtitle(hifi, settings),
+                expandControl: true,
+                trailing: _DevicePicker(
+                  hifi: hifi,
+                  settings: settings,
+                  onChanged: (String? token, String? name) => _update(
+                    token == null
+                        ? settings.copyWith(
+                            clearOutput: true,
+                            exclusiveMode: hifi.usesAndroidUsbDevices
+                                ? false
+                                : settings.exclusiveMode,
+                            bitPerfect: hifi.usesAndroidUsbDevices
+                                ? false
+                                : settings.bitPerfect,
+                          )
+                        : settings.copyWith(
+                            outputToken: token,
+                            outputName: name,
+                            exclusiveMode: hifi.usesAndroidUsbDevices
+                                ? true
+                                : settings.exclusiveMode,
+                          ),
+                  ),
+                ),
+              ),
+            if (native && !hifi.usesIosSystemRoute)
+              _SwitchRow(
+                label: '独占输出',
+                subtitle: hifi.supportsExclusiveMode
+                    ? '使用设备独占输出'
+                    : '该平台不支持独占输出',
+                value: settings.exclusiveMode,
+                enabled: hifi.supportsExclusiveMode,
+                onChanged: (bool value) => _update(
+                  settings.copyWith(
+                    exclusiveMode: value,
+                    // Bit-perfect is an exclusive-mode promise.
+                    bitPerfect: value ? settings.bitPerfect : false,
+                  ),
+                ),
+              ),
+            if (native && !hifi.usesIosSystemRoute)
+              _SwitchRow(
+                label: 'Bit-perfect 输出',
+                subtitle: _bitPerfectSubtitle(hifi, settings),
+                value: settings.bitPerfect,
+                enabled: hifi.supportsBitPerfect,
+                onChanged: (bool value) => _update(
+                  settings.copyWith(
+                    bitPerfect: value,
+                    exclusiveMode: value ? true : settings.exclusiveMode,
+                  ),
+                ),
+              ),
+            // The chain is explicit now (ABI v27), so the order is a setting rather
+            // than something the engine decides: it is part of the audio result, and
+            // the summary states what will actually be applied.
+            if (native)
+              _SettingRow(
+                label: 'DSP 链顺序',
+                subtitle: '当前：$dspOrder',
+                expandControl: true,
+                trailing: SettingsChoice<String>(
+                  key: const ValueKey('hifi-dsp-order'),
+                  value: _dspOrderChoice(settings),
+                  items: <DropdownMenuItem<String>>[
+                    for (final MapEntry<String, List<int>> preset
+                        in kDspChainPresets.entries)
+                      DropdownMenuItem<String>(
+                        value: encodeDspStageOrder(preset.value),
+                        child: TrText(preset.key),
+                      ),
+                    // A persisted order that matches no preset (hand-edited, or a
+                    // future preset that was removed) still has to be selectable,
+                    // otherwise the dropdown would assert on an unknown value.
+                    if (!kDspChainPresets.values
+                        .map(encodeDspStageOrder)
+                        .contains(_dspOrderChoice(settings)))
+                      DropdownMenuItem<String>(
+                        value: _dspOrderChoice(settings),
+                        child: const TrText('自定义'),
+                      ),
+                  ],
+                  onChanged: (String? value) {
+                    if (value != null) {
+                      unawaited(
+                        _update(
+                          settings.copyWith(
+                            dspStageOrder: decodeDspStageOrder(value),
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ),
+            if (native && hifi.supportsDoP)
+              _SettingRow(
+                label: 'DSD 输出',
+                subtitle: _dsdSubtitle(hifi, settings),
+                expandControl: true,
+                trailing: SettingsChoice<HifiDsdOutputMode>(
+                  key: const ValueKey('hifi-dsd-mode'),
+                  value: settings.dsdOutputMode,
+                  items: <DropdownMenuItem<HifiDsdOutputMode>>[
+                    for (final HifiDsdOutputMode mode
+                        in HifiDsdOutputMode.values)
+                      if ((mode != HifiDsdOutputMode.requireNative ||
+                          hifi.supportsNativeDsd))
+                        DropdownMenuItem<HifiDsdOutputMode>(
+                          value: mode,
+                          child: TrText(mode.label),
+                        ),
+                  ],
+                  onChanged: (HifiDsdOutputMode? value) {
+                    if (value != null) {
+                      unawaited(
+                        _update(settings.copyWith(dsdOutputMode: value)),
+                      );
+                    }
+                  },
+                ),
+              ),
+            if (native && hifi.supportsDoP && !hifi.usesIosSystemRoute)
+              _SettingRow(
+                label: 'DSD 倍率策略',
+                subtitle: _dsdRatePolicySubtitle(settings),
+                expandControl: true,
+                trailing: SettingsChoice<HifiDsdRatePolicy>(
+                  key: const ValueKey('hifi-dsd-rate-policy'),
+                  value: settings.dsdRatePolicy,
+                  items: <DropdownMenuItem<HifiDsdRatePolicy>>[
+                    for (final HifiDsdRatePolicy policy
+                        in HifiDsdRatePolicy.values)
+                      DropdownMenuItem<HifiDsdRatePolicy>(
+                        value: policy,
+                        child: TrText(policy.label),
+                      ),
+                  ],
+                  onChanged: (HifiDsdRatePolicy? value) {
+                    if (value != null) {
+                      unawaited(
+                        _update(settings.copyWith(dsdRatePolicy: value)),
+                      );
+                    }
+                  },
+                ),
+              ),
+            if (native)
+              _SettingRow(
+                label: '响度归一',
+                subtitle: _normalizationSubtitle(settings),
+                expandControl: true,
+                trailing: SettingsChoice<HifiVolumeNormalization>(
+                  key: const ValueKey('hifi-normalization'),
+                  value: settings.volumeNormalization,
+                  items: <DropdownMenuItem<HifiVolumeNormalization>>[
+                    for (final HifiVolumeNormalization mode
+                        in HifiVolumeNormalization.values)
+                      DropdownMenuItem<HifiVolumeNormalization>(
+                        value: mode,
+                        child: TrText(mode.label),
+                      ),
+                  ],
+                  onChanged: (HifiVolumeNormalization? value) {
+                    if (value != null) {
+                      unawaited(
+                        _update(settings.copyWith(volumeNormalization: value)),
+                      );
+                    }
+                  },
+                ),
+              ),
+            if (native)
+              _SettingRow(
+                label: '输出缓冲',
+                subtitle: '更小的缓冲换更低延迟，更大的缓冲更容易在负载下不断流',
+                expandControl: true,
+                trailing: SettingsChoice<HifiBufferSize>(
+                  key: const ValueKey('hifi-buffer'),
+                  value: settings.buffer,
+                  items: <DropdownMenuItem<HifiBufferSize>>[
+                    for (final HifiBufferSize size in HifiBufferSize.values)
+                      DropdownMenuItem<HifiBufferSize>(
+                        value: size,
+                        child: Text(
+                          '${context.tr(size.label)} · ${size.millis}ms',
+                        ),
+                      ),
+                  ],
+                  onChanged: (HifiBufferSize? value) {
+                    if (value != null) {
+                      unawaited(_update(settings.copyWith(buffer: value)));
+                    }
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+      if (native) ...<Widget>[
+        const _SectionLabel('耳机串扰'),
         AppleGroupedCard(
           margin: EdgeInsets.zero,
           child: Column(
             children: <Widget>[
-              _SettingRow(
-                label: '播放引擎',
-                subtitle: _engineSubtitle(hifi, native),
-                trailing: Text(
-                  context.tr(native ? '原生引擎' : '兼容引擎'),
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: native
-                        ? AppleSemanticColors.of(context).label
-                        : AppleSemanticColors.of(context).secondaryLabel,
-                    fontWeight: FontWeight.w600,
+              _SwitchRow(
+                label: '启用 crossfeed',
+                subtitle: settings.directOutputRequested
+                    ? '直通输出已启用，crossfeed 暂不可用'
+                    : '把每声道延时、低通后混入对侧，减轻耳机里"声音在脑中"的感觉',
+                value: settings.crossfeedActive,
+                enabled: !settings.directOutputRequested,
+                onChanged: (bool value) => _update(
+                  settings.copyWith(
+                    crossfeed: settings.crossfeed.copyWith(enabled: value),
                   ),
                 ),
               ),
-              if (!native)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Text(
-                    context.tr(hifi.status.nativeReason ?? '原生音频引擎不可用'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: AppleSemanticColors.of(context).secondaryLabel,
-                    ),
-                  ),
-                ),
-              if (native && hifi.lastApplyError != null)
-                _WarningRow('音频设置未应用：${hifi.lastApplyError}'),
-              if (native && hifi.dspDeferredUntilNextStream)
-                _WarningRow('DSP 设置已排队，将在下一次打开输出时生效'),
-              if (native && hifi.usesIosSystemRoute) ...<Widget>[
-                const _SettingRow(
-                  label: '输出设备',
-                  subtitle: 'iOS 管理输出路由；连接 USB DAC 或在控制中心选择耳机、AirPlay 设备',
-                  trailing: TrText('系统默认输出设备'),
-                ),
-                const _SettingRow(
-                  label: '独占 / 严格 PCM / DoP',
-                  subtitle: 'iOS 不支持独占、严格 PCM 或 DoP，使用系统共享输出',
-                  trailing: TrText('不支持'),
-                ),
+              if (settings.crossfeedActive) ...<Widget>[
                 _SettingRow(
-                  label: '音量',
-                  subtitle: '应用音量；系统音量请在控制中心调整',
-                  expandControl: true,
-                  trailing: VolumeControl(state: widget.state),
-                ),
-              ],
-              if (native && hifi.supportsDevices)
-                _SettingRow(
-                  label: '输出设备',
-                  subtitle: _deviceSubtitle(hifi, settings),
-                  expandControl: true,
-                  trailing: _DevicePicker(
-                    hifi: hifi,
-                    settings: settings,
-                    onChanged: (String? token, String? name) => _update(
-                      token == null
-                          ? settings.copyWith(
-                              clearOutput: true,
-                              exclusiveMode: hifi.usesAndroidUsbDevices
-                                  ? false
-                                  : settings.exclusiveMode,
-                              bitPerfect: hifi.usesAndroidUsbDevices
-                                  ? false
-                                  : settings.bitPerfect,
-                            )
-                          : settings.copyWith(
-                              outputToken: token,
-                              outputName: name,
-                              exclusiveMode: hifi.usesAndroidUsbDevices
-                                  ? true
-                                  : settings.exclusiveMode,
-                            ),
-                    ),
-                  ),
-                ),
-              if (native && !hifi.usesIosSystemRoute)
-                _SwitchRow(
-                  label: '独占输出',
-                  subtitle: hifi.supportsExclusiveMode
-                      ? '使用设备独占输出'
-                      : '该平台不支持独占输出',
-                  value: settings.exclusiveMode,
-                  enabled: hifi.supportsExclusiveMode,
-                  onChanged: (bool value) => _update(
-                    settings.copyWith(
-                      exclusiveMode: value,
-                      // Bit-perfect is an exclusive-mode promise.
-                      bitPerfect: value ? settings.bitPerfect : false,
-                    ),
-                  ),
-                ),
-              if (native && !hifi.usesIosSystemRoute)
-                _SwitchRow(
-                  label: 'Bit-perfect 输出',
-                  subtitle: _bitPerfectSubtitle(hifi, settings),
-                  value: settings.bitPerfect,
-                  enabled: hifi.supportsBitPerfect,
-                  onChanged: (bool value) => _update(
-                    settings.copyWith(
-                      bitPerfect: value,
-                      exclusiveMode: value ? true : settings.exclusiveMode,
-                    ),
-                  ),
-                ),
-              // The chain is explicit now (ABI v27), so the order is a setting rather
-              // than something the engine decides: it is part of the audio result, and
-              // the summary states what will actually be applied.
-              if (native)
-                _SettingRow(
-                  label: 'DSP 链顺序',
-                  subtitle: '当前：$dspOrder',
-                  expandControl: true,
-                  trailing: SettingsChoice<String>(
-                    key: const ValueKey('hifi-dsp-order'),
-                    value: _dspOrderChoice(settings),
-                    items: <DropdownMenuItem<String>>[
-                      for (final MapEntry<String, List<int>> preset
-                          in kDspChainPresets.entries)
-                        DropdownMenuItem<String>(
-                          value: encodeDspStageOrder(preset.value),
-                          child: TrText(preset.key),
-                        ),
-                      // A persisted order that matches no preset (hand-edited, or a
-                      // future preset that was removed) still has to be selectable,
-                      // otherwise the dropdown would assert on an unknown value.
-                      if (!kDspChainPresets.values
-                          .map(encodeDspStageOrder)
-                          .contains(_dspOrderChoice(settings)))
-                        DropdownMenuItem<String>(
-                          value: _dspOrderChoice(settings),
-                          child: const TrText('自定义'),
-                        ),
-                    ],
-                    onChanged: (String? value) {
-                      if (value != null) {
-                        unawaited(
-                          _update(
-                            settings.copyWith(
-                              dspStageOrder: decodeDspStageOrder(value),
-                            ),
-                          ),
-                        );
-                      }
-                    },
-                  ),
-                ),
-              if (native && hifi.supportsDoP)
-                _SettingRow(
-                  label: 'DSD 输出',
-                  subtitle: _dsdSubtitle(hifi, settings),
-                  expandControl: true,
-                  trailing: SettingsChoice<HifiDsdOutputMode>(
-                    key: const ValueKey('hifi-dsd-mode'),
-                    value: settings.dsdOutputMode,
-                    items: <DropdownMenuItem<HifiDsdOutputMode>>[
-                      for (final HifiDsdOutputMode mode
-                          in HifiDsdOutputMode.values)
-                        if ((mode != HifiDsdOutputMode.requireNative ||
-                            hifi.supportsNativeDsd))
-                          DropdownMenuItem<HifiDsdOutputMode>(
-                            value: mode,
-                            child: TrText(mode.label),
-                          ),
-                    ],
-                    onChanged: (HifiDsdOutputMode? value) {
-                      if (value != null) {
-                        unawaited(
-                          _update(settings.copyWith(dsdOutputMode: value)),
-                        );
-                      }
-                    },
-                  ),
-                ),
-              if (native && hifi.supportsDoP && !hifi.usesIosSystemRoute)
-                _SettingRow(
-                  label: 'DSD 倍率策略',
-                  subtitle: _dsdRatePolicySubtitle(settings),
-                  expandControl: true,
-                  trailing: SettingsChoice<HifiDsdRatePolicy>(
-                    key: const ValueKey('hifi-dsd-rate-policy'),
-                    value: settings.dsdRatePolicy,
-                    items: <DropdownMenuItem<HifiDsdRatePolicy>>[
-                      for (final HifiDsdRatePolicy policy
-                          in HifiDsdRatePolicy.values)
-                        DropdownMenuItem<HifiDsdRatePolicy>(
-                          value: policy,
-                          child: TrText(policy.label),
-                        ),
-                    ],
-                    onChanged: (HifiDsdRatePolicy? value) {
-                      if (value != null) {
-                        unawaited(
-                          _update(settings.copyWith(dsdRatePolicy: value)),
-                        );
-                      }
-                    },
-                  ),
-                ),
-              if (native)
-                _SettingRow(
-                  label: '响度归一',
-                  subtitle: _normalizationSubtitle(settings),
-                  expandControl: true,
-                  trailing: SettingsChoice<HifiVolumeNormalization>(
-                    key: const ValueKey('hifi-normalization'),
-                    value: settings.volumeNormalization,
-                    items: <DropdownMenuItem<HifiVolumeNormalization>>[
-                      for (final HifiVolumeNormalization mode
-                          in HifiVolumeNormalization.values)
-                        DropdownMenuItem<HifiVolumeNormalization>(
-                          value: mode,
-                          child: TrText(mode.label),
-                        ),
-                    ],
-                    onChanged: (HifiVolumeNormalization? value) {
-                      if (value != null) {
-                        unawaited(
-                          _update(
-                            settings.copyWith(volumeNormalization: value),
-                          ),
-                        );
-                      }
-                    },
-                  ),
-                ),
-              if (native)
-                _SettingRow(
-                  label: '输出缓冲',
-                  subtitle: '更小的缓冲换更低延迟，更大的缓冲更容易在负载下不断流',
-                  expandControl: true,
-                  trailing: SettingsChoice<HifiBufferSize>(
-                    key: const ValueKey('hifi-buffer'),
-                    value: settings.buffer,
-                    items: <DropdownMenuItem<HifiBufferSize>>[
-                      for (final HifiBufferSize size in HifiBufferSize.values)
-                        DropdownMenuItem<HifiBufferSize>(
-                          value: size,
-                          child: Text(
-                            '${context.tr(size.label)} · ${size.millis}ms',
-                          ),
-                        ),
-                    ],
-                    onChanged: (HifiBufferSize? value) {
-                      if (value != null) {
-                        unawaited(_update(settings.copyWith(buffer: value)));
-                      }
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
-        if (native) ...<Widget>[
-          const _SectionLabel('耳机串扰'),
-          AppleGroupedCard(
-            margin: EdgeInsets.zero,
-            child: Column(
-              children: <Widget>[
-                _SwitchRow(
-                  label: '启用 crossfeed',
-                  subtitle: settings.directOutputRequested
-                      ? '直通输出已启用，crossfeed 暂不可用'
-                      : '把每声道延时、低通后混入对侧，减轻耳机里"声音在脑中"的感觉',
-                  value: settings.crossfeedActive,
-                  enabled: !settings.directOutputRequested,
-                  onChanged: (bool value) => _update(
-                    settings.copyWith(
-                      crossfeed: settings.crossfeed.copyWith(enabled: value),
-                    ),
-                  ),
-                ),
-                if (settings.crossfeedActive) ...<Widget>[
-                  _SettingRow(
-                    label: '强度',
-                    subtitle: '${(settings.crossfeed.strength * 100).round()}%',
-                    trailing: SizedBox(
-                      width: 200,
-                      child: SemanticsPortal(
-                        child: Slider(
-                          key: const ValueKey('hifi-crossfeed-strength'),
-                          value: settings.crossfeed.strength,
-                          divisions: 20,
-                          onChanged: (double value) => _update(
-                            settings.copyWith(
-                              crossfeed: settings.crossfeed.copyWith(
-                                strength: value,
-                              ),
+                  label: '强度',
+                  subtitle: '${(settings.crossfeed.strength * 100).round()}%',
+                  trailing: SizedBox(
+                    width: 200,
+                    child: SemanticsPortal(
+                      child: Slider(
+                        key: const ValueKey('hifi-crossfeed-strength'),
+                        value: settings.crossfeed.strength,
+                        divisions: 20,
+                        onChanged: (double value) => _update(
+                          settings.copyWith(
+                            crossfeed: settings.crossfeed.copyWith(
+                              strength: value,
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                  _SettingRow(
-                    label: '算法',
-                    subtitle:
-                        '延时 ${settings.crossfeed.effectiveDelayMs.toStringAsFixed(2)} ms · 截止 ${settings.crossfeed.effectiveCutoffHz.round()} Hz',
-                    expandControl: true,
-                    trailing: SettingsChoice<HifiCrossfeedAlgorithm>(
-                      key: const ValueKey('hifi-crossfeed-algorithm'),
-                      value: settings.crossfeed.algorithm,
-                      items: <DropdownMenuItem<HifiCrossfeedAlgorithm>>[
-                        for (final HifiCrossfeedAlgorithm algorithm
-                            in HifiCrossfeedAlgorithm.values)
-                          DropdownMenuItem<HifiCrossfeedAlgorithm>(
-                            value: algorithm,
-                            child: TrText(algorithm.label),
-                          ),
-                      ],
-                      onChanged: (HifiCrossfeedAlgorithm? value) {
-                        if (value != null) {
-                          unawaited(
-                            _update(
-                              settings.copyWith(
-                                crossfeed: settings.crossfeed.copyWith(
-                                  algorithm: value,
-                                ),
+                ),
+                _SettingRow(
+                  label: '算法',
+                  subtitle:
+                      '延时 ${settings.crossfeed.effectiveDelayMs.toStringAsFixed(2)} ms · 截止 ${settings.crossfeed.effectiveCutoffHz.round()} Hz',
+                  expandControl: true,
+                  trailing: SettingsChoice<HifiCrossfeedAlgorithm>(
+                    key: const ValueKey('hifi-crossfeed-algorithm'),
+                    value: settings.crossfeed.algorithm,
+                    items: <DropdownMenuItem<HifiCrossfeedAlgorithm>>[
+                      for (final HifiCrossfeedAlgorithm algorithm
+                          in HifiCrossfeedAlgorithm.values)
+                        DropdownMenuItem<HifiCrossfeedAlgorithm>(
+                          value: algorithm,
+                          child: TrText(algorithm.label),
+                        ),
+                    ],
+                    onChanged: (HifiCrossfeedAlgorithm? value) {
+                      if (value != null) {
+                        unawaited(
+                          _update(
+                            settings.copyWith(
+                              crossfeed: settings.crossfeed.copyWith(
+                                algorithm: value,
                               ),
                             ),
-                          );
-                        }
-                      },
-                    ),
+                          ),
+                        );
+                      }
+                    },
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
-          _FormatCard(hifi: hifi),
-        ],
+        ),
+        SettingsSearchItem([
+          '信号路径',
+          for (final row in signalPathReadouts(
+            info: hifi.streamInfo,
+            iosSystemRoute: hifi.usesIosSystemRoute,
+          ))
+            row.label,
+        ], child: _FormatCard(hifi: hifi)),
       ],
-    );
+    ];
   }
 
   String _engineSubtitle(HifiController hifi, bool native) {
@@ -527,7 +571,7 @@ class _SettingRow extends SettingsRow {
   }) : super(controlFlex: 6);
 }
 
-class _SwitchRow extends StatelessWidget {
+class _SwitchRow extends StatelessWidget implements SettingsSearchLabel {
   const _SwitchRow({
     required this.label,
     required this.subtitle,
@@ -536,7 +580,9 @@ class _SwitchRow extends StatelessWidget {
     this.enabled = true,
   });
 
+  @override
   final String label;
+  @override
   final String subtitle;
   final bool value;
   final bool enabled;
@@ -1103,9 +1149,10 @@ class _FormatCard extends StatelessWidget {
   };
 }
 
-class _SectionLabel extends StatelessWidget {
+class _SectionLabel extends StatelessWidget implements SettingsSearchHeading {
   const _SectionLabel(this.label);
 
+  @override
   final String label;
 
   @override

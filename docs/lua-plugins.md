@@ -125,7 +125,7 @@ end
 | `host.remove_page_element(spec)` / `host.move_page_element(spec)` | 删除控件或调整控件顺序 |
 | `host.add_player_menu_item(spec)` | 向正在播放页右上角的“三个点”菜单注册一个项目；返回 `true` |
 | `host.player_control(spec)` | 控制播放器播放、暂停、上下首、进度跳转或调节音量；返回执行结果 |
-| `host.player_state()` / `host.player_status()` / `host.player_queue()` / `host.player_track()` | 查询当前歌曲、进度、音量、缓冲、队列索引和播放模式 |
+| `host.player_state()` / `host.player_status()` / `host.player_queue()` / `host.player_track()` / `host.now_playing()` | 查询播放状态、队列或当前歌曲；`host.now_playing()` 是 `host.player_track()` 的别名，没有当前歌曲时返回 `nil` |
 | `host.player_lyrics()` / `host.player_recent()` | 查询当前歌词和最近播放歌曲；最近播放需要 `history` 隐私权限 |
 | `host.colors()` / `host.set_colors({mode, accent})` | 读取或设置全局强调色，返回 `{ok=true, mode=..., accent="#RRGGBB"}`；需要清单声明 `permissions.appearance`，`mode` 取 `fixed`、`nowPlaying`、`custom`，`accent` 形如 `#RRGGBB` |
 | `host.permissions()` / `host.request_permission(scope)` | 查看本插件声明/已获准的数据权限，或主动请求一个权限；未声明的权限返回 `false` |
@@ -275,7 +275,7 @@ local stats = host.user({operation="statistics", range="last7Days"}) -- history
 页面控件变化通过 `page_event` 操作接收，菜单项目点击后通过 `player_menu` 操作接收当前歌曲的通用
 `track` 对象。页面布局和控件始终由 Flutter 宿主创建，Lua 只提供数据描述，不能传入 Widget 或执行
 Flutter 代码。
-宿主还会在切歌、队列变化、歌词更新与播放状态变化时向在清单或 `describe` 的 `capabilities` 中声明了 `player_events` 的激活插件派发 `player_event` 操作（支持外部推流与挂件联动；未声明的纯音源插件不会接收广播，避免无意义的并发与状态拥堵）。
+订阅 `player_event` 要在 `manifest.json` 的 `capabilities` 中写 `player_events`（或 `player-events`）。只写在 `describe` 里不会订阅。激活的订阅者会收到曲目、队列、歌词和播放状态变化。
 
 ```lua
 -- 播放控制示例：

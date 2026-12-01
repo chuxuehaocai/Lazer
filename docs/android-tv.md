@@ -186,7 +186,7 @@ Other remote behaviour:
 - **Seek rail** — inside the immersive player, left/right step the playhead by
   2% (`AppThinSeekBar`); up/down leave the rail. The rail commits the value
   as it steps.
-- **Search** — the magnifier chip opens the search page. Its `SearchBar` is a
+- **Search** — the magnifier chip opens the search page. Its input is a
   normal focus stop; Select enters text and raises the system IME.
 - **Queue** — Select on the queue action inside the player opens the floating
   queue card; its rows and close button are focus stops.

@@ -68,7 +68,7 @@ extension _AppStateStation on AppState {
     if (_realActive && !_engineHoldsSuccessor) unawaited(_prefetchNext());
   }
 
-  Future<void> _advanceStationFromTail() async {
+  Future<void> _advanceStationFromTail({bool retrying = false}) async {
     final session = _station;
     final track = current;
     final generation = _generation;
@@ -76,6 +76,7 @@ extension _AppStateStation on AppState {
     if (_station != session ||
         _presentationDisposed ||
         generation != _generation ||
+        (retrying && !_playing) ||
         current != track) {
       return;
     }
@@ -83,6 +84,14 @@ extension _AppStateStation on AppState {
       final next = _queueIndex + 1;
       _finishListening(manualTarget: _queue[next]);
       _moveTo(next, direction: 1);
+      return;
+    }
+    if (retrying) {
+      _failPlayback(
+        '暂时没有更多歌曲，请稍后重试。',
+        retryKind: PlaybackRetryKind.station,
+        stopEngine: false,
+      );
       return;
     }
     playbackError = '暂时没有更多歌曲，请稍后重试。';
@@ -111,17 +120,6 @@ extension _AppStateStation on AppState {
       _moveTo(_queueIndex + 1, direction: 1);
       return;
     }
-    _playing = false;
-    _ticker?.cancel();
-    await audioEngine?.stop();
-    if (_presentationDisposed ||
-        _station != session ||
-        _generation != generation ||
-        current != track ||
-        _playing) {
-      return;
-    }
-    playbackError = '暂时没有更多歌曲，请稍后重试。';
-    notifyListeners();
+    _failPlayback('暂时没有更多歌曲，请稍后重试。', retryKind: PlaybackRetryKind.station);
   }
 }

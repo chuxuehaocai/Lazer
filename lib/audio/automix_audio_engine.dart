@@ -7,6 +7,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 
 import 'audio_engine.dart';
+import 'playback_http.dart';
 
 /// The portable transition plan used when the full offline AutoMix renderer is
 /// unavailable.  The Python project uses beat grids and stem analysis to find
@@ -208,7 +209,12 @@ class AutoMixAudioEngine
     final Uri uri = Uri.parse(url);
     final Future<void> opening = uri.scheme == 'file'
         ? player.setFilePath(uri.toFilePath())
-        : player.setUrl(url, headers: MediaRequestRules.headers(url));
+        : withPlaybackHttp(
+            () => player.setUrl(
+              url,
+              headers: MediaRequestRules.playbackHeaders(url),
+            ),
+          );
     try {
       await opening.timeout(openTimeout);
     } on TimeoutException {

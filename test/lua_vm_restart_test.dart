@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -151,9 +152,8 @@ void main() {
 
       runtime.debugSimulateCrash('test');
 
-      await _settle(
-        () => plugin.runtime != null && !identical(plugin.runtime, runtime),
-      );
+      // The VM is assigned before start/describe finish registering gateways.
+      await _settle(() => afterChanges > afterInstall);
       expect(plugin.runtime, isNotNull);
       expect(identical(plugin.runtime, runtime), isFalse);
       // A successful restart leaves a full budget for the next crash.
@@ -187,6 +187,8 @@ void main() {
       final healthy = await source.readAsString();
       await source.writeAsString('return {call=function() return ');
       final runtime = plugin.runtime!;
+      final rebound = Completer<void>();
+      manager.afterChange = () async => rebound.complete();
 
       runtime.debugSimulateCrash('test');
       await _settle(() => manager.restartFailuresFor('demo.recover') == 1);
@@ -194,11 +196,10 @@ void main() {
 
       // The plugin is installable again while the retry is still waiting.
       await source.writeAsString(healthy);
-      await _settle(
-        () => plugin.runtime != null && !identical(plugin.runtime, runtime),
-      );
+      await rebound.future.timeout(const Duration(seconds: 20));
 
       expect(plugin.runtime, isNotNull);
+      expect(identical(plugin.runtime, runtime), isFalse);
       expect(plugin.error, isNull);
       // One success is enough to hand the next crash a fresh budget.
       expect(manager.restartFailuresFor('demo.recover'), 0);
@@ -226,7 +227,7 @@ void main() {
       final afterInstall = afterChanges;
 
       runtime.debugSimulateCrash('test');
-      await _settle(() => manager.restartFailuresFor('demo.broken') >= 2);
+      await _settle(() => afterChanges > afterInstall);
 
       expect(manager.restartFailuresFor('demo.broken'), 2);
       expect(plugin.runtime, isNull);
