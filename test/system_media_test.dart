@@ -455,31 +455,31 @@ void main() {
     engine.dispose();
     await Future<void>.delayed(Duration.zero);
   });
-  test(
+  testWidgets(
     'system media sleeps while paused and resumes position updates immediately',
-    () async {
+    (tester) async {
       final state = _MediaState();
       final handler = LazerMediaHandler(state, artwork: (_) async => null);
       final updates = <PlaybackState>[];
       final subscription = handler.playbackState.listen(updates.add);
       state.pause();
-      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
       expect(handler.playbackState.value.playing, false);
       updates.clear();
       state.positionReads = 0;
 
-      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await tester.pump(const Duration(seconds: 2));
       expect(updates, isEmpty);
       expect(state.positionReads, 0);
 
       // Settings outside the transport must not resend identical OS state.
       state.unrelatedSettingChanged();
-      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
       expect(updates, isEmpty);
 
       // Seek/repeat still publish without waiting for a running clock.
       await handler.seek(const Duration(seconds: 2));
-      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
       expect(
         handler.playbackState.value.updatePosition,
         const Duration(seconds: 2),
@@ -491,19 +491,20 @@ void main() {
       );
 
       state.play();
-      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
       expect(handler.playbackState.value.playing, true);
       updates.clear();
       state.clock = const Duration(seconds: 3);
-      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      await tester.pump(const Duration(seconds: 1));
       expect(updates.single.updatePosition, const Duration(seconds: 3));
       updates.clear();
-      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      await tester.pump(const Duration(seconds: 1));
       expect(updates, isEmpty, reason: 'A stalled clock has no new OS state.');
 
       handler.close();
-      await subscription.cancel();
+      unawaited(subscription.cancel());
       state.dispose();
+      await tester.pump();
     },
   );
   testWidgets('paused app seeks publish immediately without a media clock', (

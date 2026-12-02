@@ -44,6 +44,11 @@ class RitsuPluginDebugger {
         if (_invocation != null) {
           throw StateError('Step, continue or detach the current call first');
         }
+        if (stop != null) {
+          throw StateError(
+            'Detach from the paused callback before starting a call',
+          );
+        }
         return _observe(runtime, () async {
           _invocation = preview
               .probe(
