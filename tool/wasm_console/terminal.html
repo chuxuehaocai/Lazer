@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark"><title>Lazer Linux</title><style>
+/* XTERM_CSS */
+*{box-sizing:border-box}body{margin:0;background:#11171c;color:#edf2f4;font:15px system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header,footer,.controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px}header{justify-content:space-between;padding:14px 18px;border-bottom:1px solid #38434a}h1{font-size:1rem;margin:0}label{display:flex;align-items:center;gap:6px}select,button{color:inherit;border:1px solid #48565f;background:#202a32;border-radius:5px;font:inherit;padding:6px 9px}button{cursor:pointer}button:disabled,select:disabled{opacity:.55}#power{background:#a6e3ce;color:#10241e;font-weight:600}#terminal{flex:1;min-height:0;padding:9px 6px 0 12px;background:#101419}.xterm{height:100%}footer{padding:6px 12px;min-height:40px;justify-content:space-between}#status{color:#bdd0d5;overflow-wrap:anywhere}.keys{display:flex;gap:4px}.keys button{font-size:.8rem}
+.keys button[aria-pressed="true"]{background:#a6e3ce;color:#10241e;border-color:#a6e3ce}
+.keys .touch-key{display:none}
+@media (any-pointer:coarse),(max-width:700px){
+  body{display:grid;grid-template:"config" auto "keys" auto "term" minmax(0,1fr) "status" auto / minmax(0,1fr)}
+  header{grid-area:config;padding:6px 10px;gap:4px}.controls{gap:6px}
+  footer{display:contents}#terminal{grid-area:term;min-width:0}#status{grid-area:status;padding:3px 8px;font-size:.8rem}
+  .keys{grid-area:keys;display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,44px);grid-auto-columns:minmax(44px,1fr);gap:3px;padding:4px;overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x}
+  .keys button,.keys .touch-key{display:block;min-width:44px;padding:0 2px;white-space:nowrap;font-size:.82rem;user-select:none;-webkit-user-select:none}
+}
+@media (max-height:450px) and (any-pointer:coarse),(max-height:450px) and (max-width:700px){
+  .keys{grid-template-rows:44px}
+}
+</style></head><body><header><h1>Lazer Linux</h1>
+<div class="controls"><label>CPU <select id="cores" aria-label="CPU"><option>1</option><option>2</option><option>4</option><option>8</option></select></label>
+<label><span id="memory-label">Memory</span><select id="memory"><option value="128">128 MiB</option><option value="256">256 MiB</option><option value="512" selected>512 MiB</option><option value="1024">1 GiB</option><option value="2048">2 GiB</option></select></label>
+<button id="power" disabled>Start</button></div></header>
+<main id="terminal" aria-label="Linux terminal"></main><footer><span id="status" role="status"></span>
+<div class="keys" role="group" aria-label="Terminal keys">
+  <button type="button" data-key="ctrl" class="touch-key" aria-pressed="false" disabled>Ctrl</button>
+  <button type="button" data-key="alt" class="touch-key" aria-pressed="false" disabled>Alt</button>
+  <button type="button" data-key="tab" disabled>Tab</button>
+  <button type="button" data-key="esc" disabled>Esc</button>
+  <button type="button" data-key="left" class="touch-key" disabled>←</button>
+  <button type="button" data-key="down" class="touch-key" disabled>↓</button>
+  <button type="button" data-key="up" class="touch-key" disabled>↑</button>
+  <button type="button" data-key="right" class="touch-key" disabled>→</button>
+  <button type="button" data-key="home" class="touch-key" disabled>Home</button>
+  <button type="button" data-key="end" class="touch-key" disabled>End</button>
+  <button type="button" data-key="pageup" class="touch-key" disabled>PgUp</button>
+  <button type="button" data-key="pagedown" class="touch-key" disabled>PgDn</button>
+  <button type="button" data-key="interrupt" disabled>Ctrl+C</button>
+  <button type="button" data-key="enter" class="touch-key" disabled>Enter</button>
+  <button type="button" data-key="delete" class="touch-key" disabled>Del</button>
+  <button type="button" data-key="backspace" class="touch-key" disabled>⌫</button>
+</div></footer>
+<script id="machine-image" type="application/octet-stream"></script>
+<script type="module">/* CONSOLE_JS */</script></body></html>

@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 
 import '../animation/apple_spring.dart';
 import '../theme/apple_design.dart';
+import '../theme/adaptive_contrast.dart';
+import '../theme/lazer_theme.dart';
 import 'apple_ui.dart';
 import 'interaction_feedback.dart';
 import '../theme/shape_scale.dart';
@@ -58,6 +60,10 @@ class _CapsuleNavigationBarState extends State<CapsuleNavigationBar>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final ui = LazerThemeTokens.of(context);
+    _progress.curve = ui.motion[SkinMotionRole.pageFade]?.easing.curve ?? (ui.springControls
+        ? const AppleSpringCurve()
+        : const Cubic(.7, 0, .2, 1));
     if (MediaQuery.disableAnimationsOf(context) && _motion.isAnimating) {
       _motion.value = 1;
     }
@@ -93,7 +99,8 @@ class _CapsuleNavigationBarState extends State<CapsuleNavigationBar>
         _motion.value = 1;
       } else {
         _motion.duration = MotionTiming.scale(
-          const Duration(milliseconds: 300),
+          LazerThemeTokens.of(context).motion[SkinMotionRole.pageFade]?.duration ??
+              const Duration(milliseconds: 300),
         );
         _motion.forward(from: 0);
       }
@@ -111,10 +118,15 @@ class _CapsuleNavigationBarState extends State<CapsuleNavigationBar>
   Widget build(BuildContext context) {
     final apple = AppleSemanticColors.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final selectedColor = Color.alphaBlend(
-      apple.accent.withValues(alpha: .12),
-      apple.label.withValues(alpha: dark ? .28 : .14),
-    );
+    final ui = LazerThemeTokens.of(context);
+    final cut = ui.cutShape;
+    final selectedColor =
+        ui.colorsFor(Theme.of(context).brightness)['navigationFill'] ??
+        ui.actionFillFor(Theme.of(context).brightness) ??
+        Color.alphaBlend(
+          apple.accent.withValues(alpha: .12),
+          apple.label.withValues(alpha: dark ? .28 : .14),
+        );
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool iconOnly =
@@ -130,9 +142,12 @@ class _CapsuleNavigationBarState extends State<CapsuleNavigationBar>
             color: widget.blurEnabled ? apple.glass : apple.glassStrong,
             blurSigma: widget.blurSigma,
             child: Padding(
-              padding: const EdgeInsets.all(6),
+              padding: EdgeInsets.symmetric(
+                horizontal: 6,
+                vertical: cut == null ? 6 : 4,
+              ),
               child: SizedBox(
-                height: 44,
+                height: cut == null ? 44 : 48,
                 child: Semantics(
                   container: true,
                   role: SemanticsRole.tabBar,
@@ -152,14 +167,19 @@ class _CapsuleNavigationBarState extends State<CapsuleNavigationBar>
                         id: 'indicator',
                         child: DecoratedBox(
                           key: const ValueKey('capsule-navigation-indicator'),
-                          decoration: BoxDecoration(
-                            color: selectedColor,
-                            // 选中指示条跟着药丸一起圆，但绝不会超过药丸自己：
-                            // 手动调小药丸圆角时，指示条也一起变方。
-                            borderRadius: BorderRadius.circular(
-                              AppleShape.navBarRadiusOf(context),
-                            ),
-                          ),
+                          decoration: cut != null
+                              ? ShapeDecoration(
+                                  color: selectedColor,
+                                  shape: cut,
+                                )
+                              : BoxDecoration(
+                                  color: selectedColor,
+                                  // 选中指示条跟着药丸一起圆，但绝不会超过药丸自己：
+                                  // 手动调小药丸圆角时，指示条也一起变方。
+                                  borderRadius: BorderRadius.circular(
+                                    AppleShape.navBarRadiusOf(context),
+                                  ),
+                                ),
                         ),
                       ),
                       for (
@@ -199,7 +219,14 @@ class _CapsuleNavigationBarState extends State<CapsuleNavigationBar>
     final destination = widget.destinations[index];
     final selected = index == widget.selectedIndex;
     final apple = AppleSemanticColors.of(context);
-    final color = selected ? apple.label : apple.secondaryLabel;
+    final ui = LazerThemeTokens.of(context);
+    final fill = ui.actionFillFor(Theme.of(context).brightness);
+    final navigationFill = ui.colorsFor(Theme.of(context).brightness)['navigationFill'];
+    final color = selected
+        ? (navigationFill != null
+            ? adaptiveAccent(apple.accent, navigationFill)
+            : fill == null ? apple.label : contrastingLabel(fill))
+        : apple.secondaryLabel;
     final onTap = destination.enabled
         ? feedbackAction(context, () => widget.onDestinationSelected(index))
         : null;
@@ -222,7 +249,7 @@ class _CapsuleNavigationBarState extends State<CapsuleNavigationBar>
             padding: EdgeInsets.zero,
             minimumSize: Size.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            shape: const StadiumBorder(),
+            shape: ui.cutShape ?? const StadiumBorder(),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),

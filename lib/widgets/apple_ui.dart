@@ -12,6 +12,7 @@ import '../theme/adaptive_contrast.dart';
 import '../theme/font_preferences.dart';
 import '../tv/tv_mode.dart';
 import 'interaction_feedback.dart';
+import 'triangle_backdrop.dart';
 import 'window_chrome.dart';
 import '../theme/shape_scale.dart';
 
@@ -72,6 +73,44 @@ class AppleGlass extends StatelessWidget {
   }
 }
 
+/// The translated heading remains the single accessible name.
+Widget withSkinHeadingLabel(BuildContext context, String title, Widget child) {
+  final label = LazerThemeTokens.of(context).headingLabels[title];
+  if (label == null) return child;
+  final fonts = context.fonts;
+  final bundled = fonts.family.source == FontSource.miSans;
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      ExcludeSemantics(
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: fonts
+              .apply(FontCategory.caption, const TextStyle(fontSize: 11))
+              .copyWith(
+                color: AppleSemanticColors.of(context).secondaryLabel,
+                fontFamily: bundled ? 'Saira' : fonts.family.resolvedFamily,
+                fontWeight: fonts.weightFor(
+                  FontCategory.caption,
+                  FontWeight.w600,
+                ),
+                fontVariations: bundled
+                    ? const [ui.FontVariation('wdth', 125)]
+                    : null,
+                height: 1.3,
+                letterSpacing: 1.5,
+              ),
+        ),
+      ),
+      const SizedBox(height: 2),
+      child,
+    ],
+  );
+}
+
 /// Apple large-title page header. It is deliberately independent of
 /// [AppBar]: pages scroll under the chrome while their title scrolls away,
 /// following the iOS large-title pattern.
@@ -111,51 +150,107 @@ class ApplePageTitle extends StatelessWidget {
         color: apple.label,
       ),
     );
+    Widget titleRow({double artworkWidth = 0}) => Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: <Widget>[
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              withSkinHeadingLabel(
+                context,
+                title,
+                Semantics(
+                  header: true,
+                  child: Text(
+                    context.tr(title),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: style,
+                  ),
+                ),
+              ),
+              if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
+                // 标题与副标题之间的空隙也归主题：负值表示没指定，用 5 px。
+                SizedBox(
+                  height: ui.pageTitleSubtitleGap >= 0
+                      ? ui.pageTitleSubtitleGap
+                      : 5,
+                ),
+                Text(
+                  context.tr(subtitle!),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: apple.secondaryLabel,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (artworkWidth > 0)
+          SizedBox(
+            width: artworkWidth,
+            height: compact ? 48 : 62,
+            child: RepaintBoundary(
+              child: TriangleBackdrop(
+                header: true,
+                color: apple.accent,
+                speed: ui.headerArtworkSpeed,
+                moving: true,
+              ),
+            ),
+          ),
+        if (trailing != null) ...<Widget>[const SizedBox(width: 16), trailing!],
+      ],
+    );
+    final hasArtwork = ui.headerArtworkSpeed > 0;
     return WindowDragArea(
       child: Padding(
         padding: padding,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: <Widget>[
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      context.tr(title),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: style,
-                    ),
+        child: hasArtwork
+            ? DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(
+                    AppleShape.cardRadiusOf(context, ui),
                   ),
-                  if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
-                    // 标题与副标题之间的空隙也归主题：负值表示没指定，用 5 px。
-                    SizedBox(
-                      height: ui.pageTitleSubtitleGap >= 0
-                          ? ui.pageTitleSubtitleGap
-                          : 5,
-                    ),
-                    Text(
-                      context.tr(subtitle!),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: apple.secondaryLabel,
+                  gradient: LinearGradient(
+                    colors: [
+                      apple.secondaryGroupedBackground,
+                      Color.alphaBlend(
+                        apple.accent.withValues(alpha: .09),
+                        apple.secondaryGroupedBackground,
                       ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (trailing != null) ...<Widget>[
-              const SizedBox(width: 16),
-              trailing!,
-            ],
-          ],
-        ),
+                      Color.alphaBlend(
+                        apple.accent.withValues(alpha: .22),
+                        apple.secondaryGroupedBackground,
+                      ),
+                    ],
+                  ),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compact ? 16 : 22,
+                    vertical: compact ? 14 : 18,
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final width = constraints.maxWidth;
+                      final showArt =
+                          width >= 280 &&
+                          MediaQuery.textScalerOf(context).scale(16) <= 22;
+                      return titleRow(
+                        artworkWidth: showArt
+                            ? (width * .32).clamp(0, 210).toDouble()
+                            : 0,
+                      );
+                    },
+                  ),
+                ),
+              )
+            : titleRow(),
       ),
     );
   }
@@ -187,41 +282,45 @@ class AppleSectionHeader extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: <Widget>[
           Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: <Widget>[
-                Flexible(
-                  child: Text(
-                    context.tr(title),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.fonts.apply(
-                      FontCategory.controls,
-                      (theme.textTheme.titleLarge ?? const TextStyle())
-                          .copyWith(
-                            color: apple.label,
-                            fontWeight: ui.titleFontWeight,
-                            fontSize: ui.sectionHeaderSize,
-                            letterSpacing: -.4,
-                          ),
-                    ),
-                  ),
-                ),
-                if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
-                  const SizedBox(width: 10),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 1),
+            child: withSkinHeadingLabel(
+              context,
+              title,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  Flexible(
                     child: Text(
-                      context.tr(subtitle!),
+                      context.tr(title),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: apple.secondaryLabel,
+                      style: context.fonts.apply(
+                        FontCategory.controls,
+                        (theme.textTheme.titleLarge ?? const TextStyle())
+                            .copyWith(
+                              color: apple.label,
+                              fontWeight: ui.titleFontWeight,
+                              fontSize: ui.sectionHeaderSize,
+                              letterSpacing: -.4,
+                            ),
                       ),
                     ),
                   ),
+                  if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
+                    const SizedBox(width: 10),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 1),
+                      child: Text(
+                        context.tr(subtitle!),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: apple.secondaryLabel,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
           ?trailing,
@@ -439,21 +538,28 @@ class AppleIconTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final apple = AppleSemanticColors.of(context);
-    final tileColor = adaptiveAccent(
-      color,
-      apple.secondaryGroupedBackground,
-      minimum: 3,
-    );
+    final solid = LazerThemeTokens.of(
+      context,
+    ).colorsFor(Theme.of(context).brightness)['iconTileFill'];
+    final tileColor =
+        solid ??
+        adaptiveAccent(color, apple.secondaryGroupedBackground, minimum: 3);
     final iconColor = contrastingLabel(tileColor);
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[Color.lerp(tileColor, iconColor, .15)!, tileColor],
-        ),
+        color: solid,
+        gradient: solid != null
+            ? null
+            : LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[
+                  Color.lerp(tileColor, iconColor, .15)!,
+                  tileColor,
+                ],
+              ),
         borderRadius: BorderRadius.circular(
           radius * AppleShape.scaleOf(context),
         ),
@@ -479,6 +585,7 @@ class AppleEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final AppleSemanticColors apple = AppleSemanticColors.of(context);
+    final hatched = LazerThemeTokens.of(context).emptyStateHatch;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -490,9 +597,25 @@ class AppleEmptyState extends StatelessWidget {
               height: 64,
               decoration: BoxDecoration(
                 color: apple.fill,
-                shape: BoxShape.circle,
+                shape: hatched ? BoxShape.rectangle : BoxShape.circle,
               ),
-              child: Icon(icon, size: 28, color: apple.secondaryLabel),
+              child: hatched
+                  ? CustomPaint(
+                      painter: _EmptyHatch(
+                        apple.secondaryLabel.withValues(alpha: .22),
+                      ),
+                      child: Center(
+                        child: ColoredBox(
+                          color: apple.fill,
+                          child: Icon(
+                            icon,
+                            size: 28,
+                            color: apple.secondaryLabel,
+                          ),
+                        ),
+                      ),
+                    )
+                  : Icon(icon, size: 28, color: apple.secondaryLabel),
             ),
             const SizedBox(height: 16),
             Text(
@@ -511,6 +634,29 @@ class AppleEmptyState extends StatelessWidget {
       ),
     );
   }
+}
+
+class _EmptyHatch extends CustomPainter {
+  const _EmptyHatch(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    for (double x = -size.height; x < size.width; x += 9) {
+      canvas.drawLine(
+        Offset(x, size.height),
+        Offset(x + size.height, 0),
+        paint,
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_EmptyHatch old) => color != old.color;
 }
 
 /// Search input shared by the catalogue and Settings. The active skin's

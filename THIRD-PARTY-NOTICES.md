@@ -6,6 +6,13 @@ The works listed below keep their own copyright and licensing terms. A notice
 here does not grant permission to redistribute material whose copyright holder
 has not granted that permission.
 
+## Embedded plugin console
+
+Lazer includes webview_core 1.1.0, copyright 2026 Infradise Inc., under the
+Apache License 2.0. The bundled copy fixes native event registration in
+release builds. See its [license](third_party/webview_core/LICENSE) and
+[attribution](third_party/webview_core/NOTICE).
+
 ## Apple Music Like Lyrics
 
 The lyric animation adaptation in the following files is licensed under
@@ -163,6 +170,10 @@ The generated Biliboard song metadata is collected from
 <https://biliboard.uk/> and
 <https://github.com/VincentZyuApps/billboard-data>. Preserve any upstream
 database or content terms that apply to a redistribution.
+
+## Saira
+
+Saira is distributed under the SIL Open Font License 1.1. The bundled font includes its [copyright and license](assets/fonts/Saira-OFL.txt).
 
 ## Dart, Flutter, and pub dependencies
 

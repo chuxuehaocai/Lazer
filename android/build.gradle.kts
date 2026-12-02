@@ -19,6 +19,10 @@ subprojects {
     project.evaluationDependsOn(":app")
 }
 
+project(":just_audio") {
+    apply(from = rootProject.file("just_audio_pcm/patch.gradle"))
+}
+
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }

@@ -22,6 +22,8 @@ import '../ui/layout_system.dart';
 import 'lua_plugin_runtime.dart';
 import 'lua_theme_engine.dart';
 import 'plugin_manifest.dart';
+import 'wasm_console.dart';
+import 'wasm_console_io.dart';
 import 'plugin_page_navigation.dart';
 import 'plugin_runtime.dart';
 import 'plugin_host_bridge.dart';
@@ -37,6 +39,7 @@ class InstalledPlugin {
     this.error,
   });
   final PluginManifest manifest;
+  WasmConsoleSpec? console;
   bool enabled;
   bool networkGranted = false;
   bool socketGranted = false;
@@ -622,7 +625,18 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     _notify();
   }
 
-  static Future<Uint8List> _readInstalledFile(File file) async {
+  Future<WasmConsoleSession> openConsole(InstalledPlugin plugin, String language) async {
+    final spec = plugin.console;
+    final runtime = plugin.runtime;
+    bool active() => plugin.enabled && runtime != null &&
+        _plugins.contains(plugin) && identical(runtime, plugin.runtime);
+    if (busy || spec == null || !active()) throw StateError('Console is inactive');
+    final image = File(p.join((await root).path, plugin.manifest.id, wasmConsoleImageName));
+    final bytes = await _readInstalledFile(image, limit: maxConsoleImageBytes);
+    return prepareWasmConsole(plugin.manifest.id, spec, language, bytes, active);
+  }
+
+  static Future<Uint8List> _readInstalledFile(File file, {int limit = maxPluginFileBytes}) async {
     if (await FileSystemEntity.type(file.path, followLinks: false) !=
         FileSystemEntityType.file) {
       throw const FormatException('Expected a regular plugin file');
@@ -630,7 +644,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     final handle = await file.open();
     try {
       final size = await handle.length();
-      if (size > maxPluginFileBytes) throw const FormatException('插件解压后体积过大。');
+      if (size > limit) throw const FormatException('插件解压后体积过大。');
       // Bound the read itself, even if the file grows after the size check.
       final bytes = await handle.read(size + 1);
       if (bytes.length != size) throw const FormatException('Plugin file changed');
@@ -652,6 +666,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     var count = 0;
     var total = 0;
     Uint8List? module;
+    var hasImage = false;
     await for (final file in directory.list(recursive: true, followLinks: false)) {
       if (file is Directory) continue;
       if (file is! File) throw const FormatException('Unexpected plugin link');
@@ -662,12 +677,15 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       }
       final size = await file.length();
       total += size;
-      if (++count > maxPluginFiles || size > maxPluginFileBytes ||
+      final isImage = name == manifest.consoleImage;
+      hasImage |= isImage;
+      if (++count > maxPluginFiles || size > (isImage ? maxConsoleImageBytes : maxPluginFileBytes) ||
           total > maxPluginUnpackedBytes) {
         throw const FormatException('插件解压后体积过大。');
       }
       if (name == manifest.entry) module = await _readInstalledFile(file);
     }
+    if (manifest.consoleImage != null && !hasImage) throw const FormatException('Missing console image');
     if (module == null) throw const FormatException('缺少插件入口。');
     validateWasmModuleBytes(module);
     return module;
@@ -823,6 +841,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     AppLog.shared.event('lua.plugin', level, <String, Object?>{
       'plugin': plugin.manifest.id,
       if (record['message'] != null) 'message': record['message'],
+      if (record['stack'] is List) 'stack': record['stack'],
       if (record['data'] is Map) 'data': record['data'],
     });
   }
@@ -865,6 +884,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       plugin.runtime = runtime;
       await runtime.start();
       final description = await describePluginRuntime(runtime, plugin.manifest.runtime);
+      plugin.console = WasmConsoleSpec.parse(plugin.manifest, description);
       final skin = await LuaThemeEngine.load(runtime, description);
       plugin.theme = skin?.theme;
       plugin.layout = skin?.layout;
@@ -1243,7 +1263,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
         onPageAdded: probePage,
         onPageEdited: probePageEdit,
       );
-      await probePluginRuntime(probe, manifest.runtime);
+      await probePluginRuntime(probe, manifest.runtime, manifest: manifest);
       // Only a validated replacement can interrupt recovery of the old VM.
       _invalidateRestart(manifest.id);
       _restartFailures.remove(manifest.id);

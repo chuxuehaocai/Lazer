@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'skin_motion.dart';
+
+export 'skin_motion.dart';
 
 /// Declarative style tokens shared by the built-in widgets.
 ///
@@ -31,6 +34,9 @@ const Set<String> skinColorSlots = <String>{
   'opaqueSeparator',
   'accent',
   'accentSoft',
+  'actionFill',
+  'navigationFill',
+  'iconTileFill',
   'glass',
   'glassStrong',
 };
@@ -177,6 +183,15 @@ class LazerThemeTokens extends ThemeExtension<LazerThemeTokens> {
     this.lyricStaggerDecay = 1.05,
     this.lyricFocusScaleDelta = 3,
     this.controlRadius = 12,
+    this.controlCut = 0,
+    this.springControls = true,
+    this.motion = const {},
+    this.triangleBackdropSpeed = 0,
+    this.headerArtworkSpeed = 0,
+    this.outlineRailIcons = false,
+    this.trackDividers = false,
+    this.emptyStateHatch = false,
+    this.headingLabels = const <String, String>{},
     this.glassBlurSigma = 16,
     this.colors = const <String, Color>{},
     this.darkColors = const <String, Color>{},
@@ -242,7 +257,49 @@ class LazerThemeTokens extends ThemeExtension<LazerThemeTokens> {
   final double lyricStaggerDecay;
   final double lyricFocusScaleDelta;
   final double controlRadius;
+
+  /// Lower-right bevel on pressable controls. Zero retains the host shape.
+  final double controlCut;
+  final bool springControls;
+  final Map<SkinMotionRole, SkinMotionStep> motion;
+  /// Upward backdrop particle speed in logical pixels per second; zero hides the layer.
+  final double triangleBackdropSpeed;
+  /// Speed of the rhythm illustration in browse page headers. Zero omits it.
+  final double headerArtworkSpeed;
+  final bool outlineRailIcons;
+  final bool trackDividers;
+  final bool emptyStateHatch;
+  final Map<String, String> headingLabels;
   final double glassBlurSigma;
+
+  BeveledRectangleBorder? get cutShape => controlCut <= 0
+      ? null
+      : BeveledRectangleBorder(
+          borderRadius: BorderRadius.only(
+            bottomRight: Radius.circular(controlCut),
+          ),
+        );
+
+  Map<String, Color> colorsFor(Brightness brightness) =>
+      brightness == Brightness.dark && darkColors.isNotEmpty
+      ? darkColors
+      : colors;
+
+  /// Optional opaque highlight for primary actions and the selected destination.
+  Color? actionFillFor(Brightness brightness) =>
+      colorsFor(brightness)['actionFill'];
+
+  static Map<String, String> _parseHeadingLabels(Object? raw) {
+    if (raw is! Map) return const {};
+    return Map.unmodifiable({
+      for (final entry in raw.entries.take(96))
+        if (entry.key case final String key
+            when key.isNotEmpty && key.length <= 80)
+          if (entry.value case final String label
+              when label.trim().isNotEmpty && label.length <= 64)
+            key: label.trim(),
+    });
+  }
 
   /// Semantic colour overrides keyed by [skinColorSlots]. Empty keeps the
   /// built-in palette; aliases are normalised by [parseSkinColors].
@@ -399,6 +456,16 @@ class LazerThemeTokens extends ThemeExtension<LazerThemeTokens> {
       'lyricStaggerDecay': lyricStaggerDecay,
       'lyricFocusScaleDelta': lyricFocusScaleDelta,
       'controlRadius': controlRadius,
+      'controlCut': controlCut,
+      'springControls': springControls,
+      if (triangleBackdropSpeed > 0) 'triangleBackdropSpeed': triangleBackdropSpeed,
+      if (headerArtworkSpeed > 0) 'headerArtworkSpeed': headerArtworkSpeed,
+      if (outlineRailIcons) 'outlineRailIcons': true,
+      if (motion.isNotEmpty)
+        'motion': {for (final entry in motion.entries) entry.key.name: entry.value.toJson()},
+      'trackDividers': trackDividers,
+      'emptyStateHatch': emptyStateHatch,
+      'headingLabels': headingLabels,
       'glassBlurSigma': glassBlurSigma,
       'colors': <String, Object?>{
         for (final entry in colors.entries)
@@ -534,6 +601,15 @@ class LazerThemeTokens extends ThemeExtension<LazerThemeTokens> {
       lyricStaggerDecay: number('lyricStaggerDecay', 1.05, min: 1, max: 2),
       lyricFocusScaleDelta: number('lyricFocusScaleDelta', 3, min: .5, max: 20),
       controlRadius: number('controlRadius', 12, max: 40),
+      controlCut: number('controlCut', 0, max: 16),
+      springControls: elements['springControls'] != false,
+      motion: SkinMotionStep.parse(elements['motion']),
+      triangleBackdropSpeed: number('triangleBackdropSpeed', 0, max: 100),
+      headerArtworkSpeed: number('headerArtworkSpeed', 0, max: 100),
+      outlineRailIcons: elements['outlineRailIcons'] == true,
+      trackDividers: elements['trackDividers'] == true,
+      emptyStateHatch: elements['emptyStateHatch'] == true,
+      headingLabels: _parseHeadingLabels(elements['headingLabels']),
       glassBlurSigma: number('glassBlurSigma', 16, max: 48),
       colors: parseSkinColors(elements['colors']),
       darkColors: parseSkinColors(elements['darkColors']),
@@ -610,6 +686,15 @@ class LazerThemeTokens extends ThemeExtension<LazerThemeTokens> {
     double? lyricStaggerDecay,
     double? lyricFocusScaleDelta,
     double? controlRadius,
+    double? controlCut,
+    bool? springControls,
+    Map<SkinMotionRole, SkinMotionStep>? motion,
+    double? triangleBackdropSpeed,
+    double? headerArtworkSpeed,
+    bool? outlineRailIcons,
+    bool? trackDividers,
+    bool? emptyStateHatch,
+    Map<String, String>? headingLabels,
     double? glassBlurSigma,
     Map<String, Color>? colors,
     Map<String, Color>? darkColors,
@@ -676,6 +761,15 @@ class LazerThemeTokens extends ThemeExtension<LazerThemeTokens> {
     lyricStaggerDecay: lyricStaggerDecay ?? this.lyricStaggerDecay,
     lyricFocusScaleDelta: lyricFocusScaleDelta ?? this.lyricFocusScaleDelta,
     controlRadius: controlRadius ?? this.controlRadius,
+    controlCut: controlCut ?? this.controlCut,
+    springControls: springControls ?? this.springControls,
+    motion: motion ?? this.motion,
+    triangleBackdropSpeed: triangleBackdropSpeed ?? this.triangleBackdropSpeed,
+    headerArtworkSpeed: headerArtworkSpeed ?? this.headerArtworkSpeed,
+    outlineRailIcons: outlineRailIcons ?? this.outlineRailIcons,
+    trackDividers: trackDividers ?? this.trackDividers,
+    emptyStateHatch: emptyStateHatch ?? this.emptyStateHatch,
+    headingLabels: headingLabels ?? this.headingLabels,
     glassBlurSigma: glassBlurSigma ?? this.glassBlurSigma,
     colors: colors ?? this.colors,
     darkColors: darkColors ?? this.darkColors,
@@ -792,6 +886,15 @@ class LazerThemeTokens extends ThemeExtension<LazerThemeTokens> {
         other.lyricFocusScaleDelta,
       ),
       controlRadius: mix(controlRadius, other.controlRadius),
+      controlCut: mix(controlCut, other.controlCut),
+      springControls: t < .5 ? springControls : other.springControls,
+      motion: t < .5 ? motion : other.motion,
+      triangleBackdropSpeed: t < .5 ? triangleBackdropSpeed : other.triangleBackdropSpeed,
+      headerArtworkSpeed: t < .5 ? headerArtworkSpeed : other.headerArtworkSpeed,
+      outlineRailIcons: t < .5 ? outlineRailIcons : other.outlineRailIcons,
+      trackDividers: t < .5 ? trackDividers : other.trackDividers,
+      emptyStateHatch: t < .5 ? emptyStateHatch : other.emptyStateHatch,
+      headingLabels: t < .5 ? headingLabels : other.headingLabels,
       glassBlurSigma: mix(glassBlurSigma, other.glassBlurSigma),
       colors: t < .5 ? colors : other.colors,
       darkColors: t < .5 ? darkColors : other.darkColors,

@@ -62,6 +62,11 @@ include(flutter/generated_plugins.cmake)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native"
   "${CMAKE_BINARY_DIR}/lazer-native-audio")
 
+# The system playback path uses a separate process-loopback DLL.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native/desktop-output-samples"
+  "${CMAKE_BINARY_DIR}/lazer-output-samples")
+add_dependencies(${BINARY_NAME} lazer-output-samples)
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
@@ -95,6 +100,8 @@ endif()
 # The native audio engine and the FFmpeg DLLs it loads go beside the executable,
 # which is also the first place `LazerAudioLoader` looks.
 lazer_install_native_audio("${INSTALL_BUNDLE_LIB_DIR}")
+install(TARGETS lazer-output-samples RUNTIME DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
 
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")

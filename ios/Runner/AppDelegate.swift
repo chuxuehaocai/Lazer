@@ -51,6 +51,9 @@ let widgetArtworkPrefix = "recent-playback-artwork-"
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let analysisRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "LazerAppleAnalysis") {
+      LazerAppleAnalysisPlugin.register(with: analysisRegistrar)
+    }
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "LazerHaptics") else { return }
     let channel = FlutterMethodChannel(name: "dev.naominet.lazer/haptics", binaryMessenger: registrar.messenger())
     hapticsChannel = channel

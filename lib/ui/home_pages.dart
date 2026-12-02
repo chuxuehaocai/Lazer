@@ -1121,7 +1121,9 @@ class LocalRecentHome extends StatelessWidget {
       // Nothing played yet on a fresh install, so the shelf falls back to the
       // library itself instead of showing an empty page next to a full one.
       final bool fromRecent = recent.isNotEmpty;
-      final List<Track> tracks = fromRecent ? recent : state.localLibrary.playableTracks;
+      final List<Track> tracks = fromRecent
+          ? recent
+          : state.localLibrary.playableTracks;
       return Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -1235,11 +1237,11 @@ class HomeRecentTrackShelf extends StatelessWidget {
     builder: (context, box) {
       if (tracks.isEmpty) return const SizedBox.shrink();
       final bool phone = compact ?? compactBrowsePresentation(context);
-      final indicatorAt = CurrentTrackIndicator.forList(state, tracks);
+      final isCurrent = currentTrackMatcher(state, tracks);
       Widget trackAt(int index) => AppArtistTrackCard(
         key: ValueKey('recent-track:${tracks[index].id}'),
         track: tracks[index],
-        currentIndicator: indicatorAt(index),
+        current: isCurrent(index),
         compact: phone,
         onTap: () => onPlay(tracks, index),
         onMenuRequested: onMenuRequested == null

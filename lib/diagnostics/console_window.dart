@@ -79,6 +79,7 @@ class ConsoleWindowController {
         'revision': _revision,
         'enabled': _session.enabled,
         'busy': _session.busy,
+        'debugging': _session.debugging,
         'entries': [
           for (final entry in _session.entries)
             {'text': entry.text, 'input': entry.input, 'error': entry.error},
@@ -96,7 +97,14 @@ class ConsoleWindowController {
     switch (call.method) {
       case 'execute':
         if (call.arguments is String) {
-          await _session.execute(call.arguments as String);
+          final input = call.arguments as String;
+          if (_session.debugging &&
+              (!input.startsWith('/debug ') ||
+                  input.startsWith('/debug call '))) {
+            unawaited(_session.execute(input));
+          } else {
+            await _session.execute(input);
+          }
         }
       case 'clearLogs':
         await _session.clearLogs();
@@ -194,7 +202,10 @@ class RemoteConsoleSession extends ConsoleSession {
   bool get enabled => _snapshot['enabled'] == true;
   @override
   bool get busy => _snapshot['busy'] == true || _executing;
-  bool _executing = false;
+  @override
+  bool get debugging => _snapshot['debugging'] == true;
+  int _executingCount = 0;
+  bool get _executing => _executingCount > 0;
   @override
   List<ConsoleEntry> entries = [];
   @override
@@ -252,15 +263,17 @@ class RemoteConsoleSession extends ConsoleSession {
 
   @override
   Future<void> execute(String input) async {
-    if (!enabled || busy) return;
-    _executing = true;
+    if (!enabled || (busy && !(debugging && input.startsWith('/debug ')))) {
+      return;
+    }
+    _executingCount++;
     notifyListeners();
     try {
       await _hostChannel.invokeMethod<void>('execute', input);
     } on WindowChannelException {
       _snapshot = {..._snapshot, 'enabled': false};
     } finally {
-      _executing = false;
+      _executingCount--;
       if (!_disposed) {
         notifyListeners();
         await refresh();

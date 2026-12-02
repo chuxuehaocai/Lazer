@@ -11,6 +11,7 @@ import 'export_logs.dart';
 abstract class ConsoleSession extends ChangeNotifier {
   bool get enabled;
   bool get busy;
+  bool get debugging => false;
   List<ConsoleEntry> get entries;
   List<String> get history;
   String get logs;
@@ -55,6 +56,8 @@ class LocalConsoleSession extends ConsoleSession {
   bool get enabled => state.developerConsoleEnabled;
   @override
   bool get busy => state.developerConsole.busy;
+  @override
+  bool get debugging => state.developerConsole.debugging;
   @override
   List<ConsoleEntry> get entries => state.developerConsole.entries;
   @override

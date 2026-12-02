@@ -58,6 +58,41 @@ void main() {
     stored = null;
   });
 
+  test(
+    'platform totals combine accounts and respect date ranges after restore',
+    () async {
+      final statistics = controller();
+      await statistics.ready;
+      listen(statistics, _CountingTrack('studio:first:song:1'));
+      now = now.add(const Duration(days: 1));
+      listen(statistics, _CountingTrack('studio:second:song:1'), seconds: 3);
+      listen(statistics, _CountingTrack('local:abc'));
+      listen(statistics, _CountingTrack('legacy'));
+      await statistics.flush();
+      statistics.dispose();
+      final restored = controller();
+      addTearDown(restored.dispose);
+      await restored.ready;
+      final all = restored.snapshot(ListeningRange.allTime).platforms;
+      expect(all.map((p) => p.platform), [
+        'provider/studio',
+        'local',
+        'unknown',
+      ]);
+      expect(all.first.duration.inSeconds, 5);
+      expect(all.first.playCount, 2);
+      expect(
+        restored
+            .snapshot(ListeningRange.today)
+            .platforms
+            .first
+            .duration
+            .inSeconds,
+        3,
+      );
+    },
+  );
+
   test('a save keeps the version 1 snapshot schema', () async {
     final statistics = controller();
     addTearDown(statistics.dispose);

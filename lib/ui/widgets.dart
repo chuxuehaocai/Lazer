@@ -1,4 +1,5 @@
 import '../widgets/build_safe_state.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import '../animation/apple_spring.dart';
 
@@ -7,6 +8,7 @@ import '../l10n/app_localizations.dart';
 import '../state/ui_preferences.dart' show kCompactBreakpoint;
 import '../storage/cross_platform_playlist_store.dart';
 import '../theme/apple_design.dart';
+import '../theme/adaptive_contrast.dart';
 import '../theme/font_preferences.dart';
 import '../tv/tv_mode.dart';
 import 'layout_system.dart';
@@ -60,7 +62,6 @@ class AppCover extends StatelessWidget {
     this.iconSize = 20,
     this.fadeIn = false,
     this.followCornerSetting = true,
-    this.currentIndicator,
   });
 
   final String? url;
@@ -69,9 +70,6 @@ class AppCover extends StatelessWidget {
   final double iconSize;
   final bool fadeIn;
   final bool followCornerSetting;
-
-  /// For song rows where the leading space is already used by artwork or rank.
-  final CurrentTrackIndicator? currentIndicator;
 
   @override
   Widget build(BuildContext context) {
@@ -143,7 +141,7 @@ class AppCover extends StatelessWidget {
           width: .5,
         ),
       ),
-      child: currentIndicator?.overArtwork(context, clipped) ?? clipped,
+      child: clipped,
     );
   }
 }
@@ -437,10 +435,22 @@ class _AppTrackRowState extends State<AppTrackRow>
                         );
                       }),
             child: AnimatedContainer(
-              duration: MotionTiming.scale(
-                Duration(milliseconds: ui.trackHoverDurationMs.round()),
-              ),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : MotionTiming.scale(
+                      Duration(milliseconds: ui.trackHoverDurationMs.round()),
+                    ),
               margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+              foregroundDecoration: ui.trackDividers
+                  ? BoxDecoration(
+                      border: BorderDirectional(
+                        bottom: BorderSide(color: apple.separator),
+                        start: widget.current
+                            ? BorderSide(color: apple.accent, width: 3)
+                            : BorderSide.none,
+                      ),
+                    )
+                  : null,
               padding: EdgeInsets.symmetric(
                 horizontal: compact ? 8 : 10,
                 vertical: wide ? 9 : 7,
@@ -611,36 +621,40 @@ class AppSectionHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: <Widget>[
         Expanded(
-          child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.end,
-            spacing: 10,
-            children: <Widget>[
-              Text(
-                context.tr(title),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleLarge?.copyWith(
-                  color: apple.label,
-                  fontWeight: context.fonts.weightFor(
-                    FontCategory.title,
-                    FontWeight.w700,
+          child: withSkinHeadingLabel(
+            context,
+            title,
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.end,
+              spacing: 10,
+              children: <Widget>[
+                Text(
+                  context.tr(title),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    color: apple.label,
+                    fontWeight: context.fonts.weightFor(
+                      FontCategory.title,
+                      FontWeight.w700,
+                    ),
+                    letterSpacing: -.35,
                   ),
-                  letterSpacing: -.35,
                 ),
-              ),
-              if (subtitle != null && subtitle!.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 1),
-                  child: Text(
-                    context.tr(subtitle!),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: apple.secondaryLabel,
+                if (subtitle != null && subtitle!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 1),
+                    child: Text(
+                      context.tr(subtitle!),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: apple.secondaryLabel,
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
         ?trailing,
@@ -678,9 +692,28 @@ class _AppRailItemState extends State<AppRailItem>
     final ThemeData theme = Theme.of(context);
     final AppleSemanticColors apple = AppleSemanticColors.of(context);
     final bool highlighted = _hovering || _focused;
-    final Color labelColor = widget.selected || highlighted
-        ? apple.label
-        : apple.secondaryLabel;
+    final ui = LazerThemeTokens.of(context);
+    final menuWidth = ui.motion[SkinMotionRole.menuWidth];
+    final glyph = ui.outlineRailIcons ? _outlineIcon(widget.icon) : widget.icon;
+    final fill = ui.actionFillFor(theme.brightness);
+    final selectedInk = widget.selected && fill != null
+        ? contrastingLabel(fill)
+        : null;
+    final cut = ui.cutShape;
+    final radius = BorderRadius.circular(AppleShape.cardRadiusOf(context, ui));
+    final Color labelColor =
+        (menuWidth == null ? selectedInk : null) ??
+        (widget.selected || highlighted ? apple.label : apple.secondaryLabel);
+    final Color background = widget.selected
+        ? (menuWidth == null ? fill : apple.accentSoft) ?? apple.accent.withValues(alpha: .20)
+        : highlighted
+        ? apple.tertiaryFill
+        : Colors.transparent;
+    final BorderSide outline = BorderSide(
+      color: _focused
+          ? (menuWidth == null ? selectedInk : null) ?? apple.accent.withValues(alpha: .65)
+          : Colors.transparent,
+    );
     return MouseRegion(
       onEnter: (_) => setState(() => _hovering = true),
       onExit: (_) => setState(() => _hovering = false),
@@ -689,44 +722,39 @@ class _AppRailItemState extends State<AppRailItem>
         button: true,
         selected: widget.selected,
         child: TvFocusHighlight(
-          borderRadius: BorderRadius.circular(
-            AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context)),
-          ),
+          borderRadius: radius,
           child: InkWell(
             onTap: feedbackAction(context, widget.onTap),
             onFocusChange: (value) => setState(() => _focused = value),
-            borderRadius: BorderRadius.circular(
-              AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context)),
-            ),
+            customBorder: cut,
+            borderRadius: radius,
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
-              height: 38,
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 140),
+              height: menuWidth != null ? 44 : (cut == null ? 38 : 48),
               padding: const EdgeInsets.symmetric(horizontal: 11),
-              decoration: BoxDecoration(
-                color: widget.selected
-                    ? apple.accent.withValues(alpha: .20)
-                    : highlighted
-                    ? apple.tertiaryFill
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(
-                  AppleShape.cardRadiusOf(
-                    context,
-                    LazerThemeTokens.of(context),
-                  ),
-                ),
-                border: Border.all(
-                  color: _focused
-                      ? apple.accent.withValues(alpha: .65)
-                      : Colors.transparent,
-                  width: 1,
-                ),
+              decoration: ShapeDecoration(
+                color: background,
+                shape: (cut ?? RoundedRectangleBorder(borderRadius: radius))
+                    .copyWith(side: outline),
               ),
               child: Row(
                 children: <Widget>[
-                  Icon(
-                    widget.icon,
+                  if (menuWidth != null)
+                    _MenuIcon(
+                      icon: glyph,
+                      step: menuWidth,
+                      highlighted: highlighted,
+                      selected: widget.selected,
+                      color: widget.selected ? apple.accent : labelColor,
+                    )
+                  else Icon(
+                    glyph,
                     size: 20,
-                    color: widget.selected ? apple.accent : labelColor,
+                    color:
+                        selectedInk ??
+                        (widget.selected ? apple.accent : labelColor),
                   ),
                   const SizedBox(width: 11),
                   Expanded(
@@ -751,6 +779,70 @@ class _AppRailItemState extends State<AppRailItem>
       ),
     );
   }
+
+  static IconData _outlineIcon(IconData icon) => switch (icon) {
+    Icons.home_rounded => CupertinoIcons.house,
+    Icons.search_rounded => CupertinoIcons.search,
+    Icons.library_music_rounded => CupertinoIcons.music_note_list,
+    Icons.favorite_rounded => CupertinoIcons.heart,
+    Icons.forum_outlined => CupertinoIcons.chat_bubble_2,
+    Icons.settings_rounded => CupertinoIcons.gear_alt,
+    _ => icon,
+  };
+}
+
+/// Keep the rail labels aligned; only the glyph responds to a hover or focus.
+class _MenuIcon extends StatelessWidget {
+  const _MenuIcon({
+    required this.icon,
+    required this.step,
+    required this.highlighted,
+    required this.selected,
+    required this.color,
+  });
+
+  final IconData icon;
+  final SkinMotionStep step;
+  final bool highlighted;
+  final bool selected;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 32,
+    height: 32,
+    child: Stack(
+      alignment: Alignment.centerRight,
+      children: [
+        if (selected)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              width: 3,
+              height: 18,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        TweenAnimationBuilder<double>(
+          tween: Tween(
+            end: highlighted && !MediaQuery.disableAnimationsOf(context)
+                ? 7 * (step.target - 1)
+                : 0.0,
+          ),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : MotionTiming.scale(step.duration),
+          curve: step.easing.curve,
+          builder: (context, dx, child) =>
+              Transform.translate(offset: Offset(dx, 0), child: child),
+          child: Icon(icon, size: 20, color: color),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Empty or loading state inside the Apple pages.
@@ -789,14 +881,13 @@ class AppArtistTrackCard extends StatefulWidget {
   const AppArtistTrackCard({
     super.key,
     required this.track,
-    this.currentIndicator,
+    this.current = false,
     required this.onTap,
     this.onMenuRequested,
     this.compact,
   });
   final Track track;
-  final CurrentTrackIndicator? currentIndicator;
-  bool get current => currentIndicator != null;
+  final bool current;
   final VoidCallback onTap;
   final ValueChanged<Offset>? onMenuRequested;
   final bool? compact;
@@ -854,7 +945,6 @@ class _AppArtistTrackCardState extends State<AppArtistTrackCard>
                   url: widget.track.coverUrl,
                   size: compact ? 52 : 56,
                   radius: compact ? 6 : 8,
-                  currentIndicator: widget.currentIndicator,
                 ),
                 const SizedBox(width: 10),
                 Expanded(

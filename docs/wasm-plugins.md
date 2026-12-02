@@ -8,6 +8,20 @@
 
 示例的 `stream` 操作还会返回一个内嵌原始 WAV 的 `data:` URI。验证脚本会解码并检查两首不同的 1 秒音频。**有效的音频字节不等于所有播放器都支持这个 URI**：Lazer 原生 HiFi 路径将非 HTTP(S) 地址交给本地文件路径处理。验证插件导入时请以搜索为准，不以设备能否发声为准。
 
+## Linux 控制台插件
+
+导入 [Lazer Linux 插件 ZIP](../examples/wasm/lazer.linux-1.0.0.zip)，点击插件行的终端图标，在控制台选择 CPU 和内存并启动。默认 1 核、512 MiB。手机和平板在终端上方显示特殊键栏，点亮 Ctrl 或 Alt 后可与下一个键组合，横向滑动可使用导航和编辑键。每次启动使用临时根文件系统，停止客机或离开控制台页面会丢弃其中的文件。
+
+API v1 的 `other` 类型 Wasm 插件可在清单里增加 `"consoleImage":"unkernel.wasm.gz"`。此文件在 ZIP 根目录，控制台引擎和上游内核版本配套，目前支持 `unkernel@0.3.0-261130-3ef745b` 的对应镜像。此二进制资源上限为 6 MiB，计入包的 8 MiB 总量。宿主在安装时验证镜像摘要，普通插件入口继续遵循 2 MiB 的限制。插件的 `describe` 返回控制台默认配置：
+
+```json
+{"providers":[],"console":{"engine":"unkernel-v1","cpus":1,"memoryMiB":512}}
+```
+
+核心数可选 1、2、4、8，内存可选 128、256、512、1024、2048 MiB。终端内嵌在插件管理的详情页。离开页面、停用或卸载插件时，宿主释放客机。Windows 使用 WebView2，Linux 使用 WebKitGTK，macOS 和 iOS 使用 WKWebView，Android 使用系统 WebView。原生端通过仅限本机的随机地址载入随应用打包的终端。Web 端使用同源 iframe 和 IndexedDB，需要 HTTPS 或 localhost。多核运行要求支持 JSPI、共享内存和嵌套 Worker 的引擎，并要求顶层页面和控制台响应启用跨源隔离。Vercel 打包配置已提供对应响应头；自托管可设置 `Cross-Origin-Opener-Policy: same-origin` 和 `Cross-Origin-Embedder-Policy: require-corp`。仅缺少多核能力时仍可使用单核。
+
+控制台宿主资源源代码位于 `tool/wasm_console/`，在该目录运行 `npm ci` 和 `npm run build` 可重建 Flutter 资源。上游源码见 [pithings/unkernel](https://github.com/pithings/unkernel/tree/3ef745b)。
+
 ## 安装、启停和更新
 
 - 导入时，宿主先检查包、编译并实例化模块，在临时实例中调用 `describe`。它必须返回 JSON 对象，且不含 `error`。预检实例随即销毁；不要依赖这个实例的全局变量继续存在。
@@ -137,6 +151,23 @@ eb9f3247c9ece10bbe34f869d8728fa68c8859ddcfc4d35966958d6d9c43a4df  example.wasm.c
 ```
 
 [验证脚本](../examples/wasm/verify.mjs)在 Node.js 中实例化模块，检查导出与内存上限，执行搜索、Unicode 转义、分页、单曲、音频解析和错误路径。上面哈希对应的模块还通过了 Windows 原生 Dart isolate（Wasd 0.6.2）和 Chrome Web Worker 的宿主调用测试：两端都返回了正确的平台描述、两种查询结果、WAV 数据和 `null` 会话。这些测试验证插件执行，不覆盖设备音频播放。
+
+## WASM 界面主题
+
+清单使用 `"type":"theme"`、`"runtime":"wasm"`，可省略 `provider`。模块响应 `describe` 时返回 `{"providers":[],"theme":true}`，响应 `theme` 时返回含 `theme` 和可选 `layout` 的对象。主题的稳定标识和显示名称放在 `theme.id`、`theme.name`。导入并启用后，在 **设置 → 界面与布局 → 外观 → 主题风格** 选择主题。提供静态外观无需宿主权限。
+
+| 可选字段 | 客户端行为 |
+| --- | --- |
+| `theme.elements.colors.actionFill` | 主要按钮、播放栏播放键和当前导航项的填充色。文字与图标自动取对比色。`accent` 可单独指定链接和图标颜色。 |
+| `theme.elements.colors.iconTileFill` | 列表图标和账户头像占位的纯色底，图标或首字自动取对比色。 |
+| `theme.elements.controlCut` | 标准按钮、侧栏项目和底部导航选中色块的右下切角，范围 0–16 逻辑像素，0 沿用原形状。 |
+| `theme.elements.headingLabels` | 以宿主原始标题为键的字符串表，如 `{"资料库":"// LIBRARY"}`。在共享页面和分区标题上方显示；读屏使用本地化主标题。最多读取 96 项，键最长 80、值最长 64 个 UTF-16 码元。 |
+| `theme.elements.springControls` | 默认 `true`。设为 `false` 可关闭公共按钮的按压缩放，并将底部切页改为无回弹过渡。 |
+| `theme.elements.trackDividers` | 设为 `true` 时，曲目列表按行绘制细分隔线，并在当前曲目前加标记。 |
+| `theme.elements.emptyStateHatch` | 设为 `true` 时，公共空状态的图标使用方形斜纹背景。 |
+| `layout.showLibraryCounts` | 设为 `true` 时，音乐库显示设备可用歌曲数、当前歌单数和最近播放列表长度。数据由宿主绘制。 |
+
+两项颜色字段也接受 `theme.elements.darkColors` 中的独立深色值。新版客户端随附 Saira 宽体字体供标题标签和音乐库数字使用；用户设置的系统或导入字体优先。缺省字段沿用宿主原有外观。
 
 ## 排查
 

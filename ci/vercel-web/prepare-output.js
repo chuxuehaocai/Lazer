@@ -258,6 +258,24 @@ fs.writeFileSync(
     {
       version: 3,
       routes: [
+        // Shared Wasm memory in the console iframe requires an isolated parent.
+        // Credentialless permits public cross-origin artwork and media.
+        {
+          src: '/(.*)',
+          headers: {
+            'Cross-Origin-Opener-Policy': 'same-origin',
+            'Cross-Origin-Embedder-Policy': 'credentialless',
+            'Vary': 'User-Agent',
+          },
+          continue: true,
+        },
+        // WebKit currently supports require-corp for cross-origin isolation.
+        {
+          src: '/(.*)',
+          has: [{ type: 'header', key: 'user-agent', value: '.*(?:Version/[0-9.]+.*Safari/|iPhone|iPad|iPod).*' }],
+          headers: { 'Cross-Origin-Embedder-Policy': 'require-corp' },
+          continue: true,
+        },
         {
           src: '/api/plugin-http',
           headers: { 'cache-control': 'no-store' },

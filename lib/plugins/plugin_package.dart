@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 
 import 'plugin_manifest.dart';
+import 'wasm_console.dart';
 
 const maxPluginArchiveBytes = 16 * 1024 * 1024;
 const maxPluginFileBytes = 2 * 1024 * 1024;
@@ -36,7 +37,7 @@ bool isPluginTextResource(String name) =>
     ].any(name.endsWith);
 
 bool isAllowedPluginFile(PluginManifest manifest, String name) =>
-    name == 'manifest.json' || name == 'LICENSE' || isPluginTextResource(name) ||
+    name == 'manifest.json' || name == 'LICENSE' || name == manifest.consoleImage || isPluginTextResource(name) ||
     switch (manifest.runtime) {
       PluginRuntimeKind.lua => name.endsWith('.lua'),
       PluginRuntimeKind.wasm => name == manifest.entry,
@@ -81,7 +82,9 @@ PluginPackage decodePluginPackage(Uint8List bytes) {
       throw const FormatException('插件文件过多。');
     }
     // Check the ZIP's stated size before inflation, then check the actual bytes.
-    if (file.size > maxPluginFileBytes ||
+    final limit = name.split('/').last == wasmConsoleImageName
+        ? maxConsoleImageBytes : maxPluginFileBytes;
+    if (file.size > limit ||
         total + file.size > maxPluginUnpackedBytes) {
       throw const FormatException('插件解压后体积过大。');
     }
@@ -103,6 +106,7 @@ PluginPackage decodePluginPackage(Uint8List bytes) {
   if (files.keys.any((name) => !isAllowedPluginFile(manifest, name))) {
     throw const FormatException('插件包含与运行时不匹配的文件。');
   }
+  if (manifest.consoleImage != null) validateConsoleImage(files[manifest.consoleImage]);
   if (manifest.runtime == PluginRuntimeKind.wasm) validateWasmModuleBytes(module);
   return PluginPackage(
     manifest,

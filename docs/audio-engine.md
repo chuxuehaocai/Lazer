@@ -416,7 +416,26 @@ native engine staged:
 3. `AppleLikeWaves` reads the same ring through `AnalysisSampleSource`, so the
    animation and the assertion above describe one signal, not two.
 
-`AnalysisSampleWindow.fillSynthetic` still exists, but only for engines that
-expose no PCM tap (`JustAudioEngine`); it is a visual fallback, not a
-substitute for the path above.
+## PCM used by the playback visualizer
+
+Visible waveforms share the latest PCM window and its sample rate. The platform
+engine supplies that window from the stream already playing.
+
+| Playback route | PCM source |
+| --- | --- |
+| Native PCM | The engine's post-DSP analysis ring. |
+| Windows system player | WASAPI process loopback on Windows build 20348 and later. It captures this app's shared playback mix, including both sides of a transition. |
+| Linux system player | Per-stream monitors for this app on PulseAudio or a PipeWire Pulse server. With the latter, both libmpv PulseAudio and native PipeWire outputs are supported when the server exposes the app's stream. Linux builds use the `libpulse` development package. |
+| Android system player | The Media3 audio sink for the current decoder. Samples are aligned to the sink's playback clock. |
+| iOS and macOS system player | An audio-processing tap on the active AVPlayer item when it exposes a supported audio track. |
+| Web player | A Web Audio analyser on the current media element's capture stream. The element keeps its original output. |
+
+During an AutoMix transition, Android, Apple and Web follow the decoder for the
+track shown in the player and apply its playback gain. The Windows and Linux
+taps read the application's mixed output, including both audible decoders.
+
+The capsules settle when playback pauses, the audio is silent, or the output
+route exposes no PCM. This includes DSD passthrough, Android hardware offload
+without decoded PCM, AVPlayer HLS, exclusive device output outside the desktop
+tap and browsers or media origins that restrict element capture.
 

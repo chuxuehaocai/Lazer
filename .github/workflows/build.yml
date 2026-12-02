@@ -175,6 +175,9 @@ jobs:
               Select-Object -First 1
             if (-not $staged) { throw "The bundle has no $($pair[0])" }
           }
+          if (-not (Test-Path -LiteralPath (Join-Path $release 'lazer-output-samples.dll'))) {
+            throw 'The bundle has no desktop playback sampler'
+          }
           foreach ($component in 'avcodec', 'avformat', 'avutil', 'swresample') {
             if (-not (Get-ChildItem -LiteralPath $release -Filter "$component-*.dll" -File)) {
               throw "The bundle has no $component runtime DLL"
@@ -383,9 +386,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libwebkit2gtk-4.1-dev \
             libmpv-dev libayatana-appindicator3-dev libgdk-pixbuf2.0-dev \
             librsvg2-dev patchelf file desktop-file-utils fuse libfuse2 nasm \
-            libasound2-dev \
+            libasound2-dev libpulse-dev \
             xvfb dbus-x11 rpm
       - if: matrix.arch == 'x86_64'
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -462,7 +466,7 @@ jobs:
           cp build/native-audio/*.so* "$bundle/lib/"
           # The engine resolves its FFmpeg neighbours through $ORIGIN, so a
           # bundle that carries one without the others does not load at all.
-          for name in liblazer-audio.so liblazer-audio-bridge.so; do
+          for name in liblazer-audio.so liblazer-audio-bridge.so liblazer-output-samples.so; do
             test -f "$bundle/lib/$name" || { echo "::error::$name is missing from the bundle"; exit 1; }
           done
           for component in avcodec avformat avutil swresample; do

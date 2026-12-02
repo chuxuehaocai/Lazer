@@ -8,19 +8,11 @@ import '../state/app_state.dart';
 import '../visualizer/apple_like_waves_core.dart';
 import '../visualizer/apple_like_waves_samples.dart';
 
-/// Apple-like audio capsules driven by the live playback clock.
+/// Audio capsules driven by PCM from the current playback engine.
 ///
-/// Displays attached to the same playback state share a 2048-sample FFT for
-/// each animation frame. Each display runs its own [SpectrumBands] envelope
-/// and capsule springs for its requested band count.
-///
-/// The analysed window is the engine's own PCM whenever an engine can publish
-/// it ([AnalysisSampleSource]): the native `lazer-audio` session taps the block
-/// it has just processed, so the capsules follow what the listener hears. An
-/// engine whose decoder lives inside the platform (`just_audio`, media_kit,
-/// `mpv`), and a native session running bit-perfect/DoP/native DSD, publish
-/// nothing; only then does [AnalysisSampleWindow.fillSynthetic] supply the
-/// decorative shape, which is generated and never presented as a measurement.
+/// Visible displays share one 2048-sample FFT per frame. Each runs its own
+/// [SpectrumBands] envelope and springs. When the tap has no samples the
+/// capsules rest at their minimum height.
 class AppleLikeWaves extends StatefulWidget {
   const AppleLikeWaves({
     super.key,
@@ -58,7 +50,6 @@ class _PlaybackSpectrum {
 
   final _window = AnalysisSampleWindow(windowSize: SpectrumBands.fftSize);
   final _fft = RealFFT(SpectrumBands.fftSize);
-  CircularBuffer? _syntheticHistory;
   AudioEngine? _engine;
   String? trackId;
   double sampleRate = AppleLikeWaves.defaultSampleRate;
@@ -69,7 +60,6 @@ class _PlaybackSpectrum {
   void release() {
     if (--_readers == 0) {
       _magnitudes = null;
-      _syntheticHistory = null;
       _engine = null;
     }
   }
@@ -99,33 +89,16 @@ class _PlaybackSpectrum {
       _engine = engine;
       trackId = track.id;
       sampleRate = rate;
-      _syntheticHistory = null;
       revision++;
-    }
-    final List<double> samples;
-    if (real) {
-      samples = _window.samples;
-    } else {
-      _window.fillSynthetic(
-        startSeconds:
-            state.precisePosition.inMicroseconds /
-            Duration.microsecondsPerSecond,
-        sampleRate: rate,
-        seed: (track.coverSeed * 31 + track.id.hashCode) & 0x7fffffff,
-        level: state.volume,
-      );
-      final history = _syntheticHistory ??= CircularBuffer(
-        SpectrumBands.fftSize,
-      );
-      history.push(_window.samples);
-      samples = history.snapshot();
     }
     // Tickers have individual elapsed clocks. Expire at the frame boundary,
     // even when two consecutive frames have the same reported timestamp.
     if (cached == null) {
       SchedulerBinding.instance.addPostFrameCallback(_endFrame);
     }
-    return _magnitudes = _fft.computeMagnitudes(samples);
+    return _magnitudes = real
+        ? _fft.computeMagnitudes(_window.samples)
+        : const [];
   }
 }
 
@@ -209,7 +182,10 @@ class _AppleLikeWavesState extends State<AppleLikeWaves>
       return;
     }
     final AppState state = widget.state;
-    if (state.current != null && state.playing && state.audioReady) {
+    if (state.current != null &&
+        state.playing &&
+        state.audioReady &&
+        state.audioEngine is AnalysisSampleSource) {
       if (_phase == _WavePhase.playing) return;
       _phase = _WavePhase.playing;
       _spectrum = _PlaybackSpectrum.acquire(state);
@@ -278,6 +254,15 @@ class _AppleLikeWavesState extends State<AppleLikeWaves>
     } else {
       final spectrum = _spectrum!;
       final magnitudes = spectrum.read(widget.state);
+      if (magnitudes.isEmpty) {
+        if (_inputRevision != spectrum.revision) {
+          _inputRevision = spectrum.revision;
+          _bands?.reset();
+          _follower.reset();
+          _repaint.changed();
+        }
+        return;
+      }
       var bands = _bands;
       if (bands == null || bands.sampleRate != spectrum.sampleRate) {
         _bands = bands = SpectrumBands(

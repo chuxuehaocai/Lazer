@@ -48,6 +48,9 @@ dependencies:
   shared_preferences_platform_interface: ^2.4.0
   just_audio: ^0.9.42
   just_audio_platform_interface: ^4.6.0
+  web: ^1.1.1
+  webview_core:
+    path: third_party/webview_core
   audio_service: ^0.18.19
   audio_service_platform_interface: ^0.1.3
   audio_service_mpris: ^0.2.1
@@ -117,6 +120,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/l10n/
+    - assets/wasm_console/
+    - assets/fonts/Saira-OFL.txt
     - assets/app_icon.png
     - windows/runner/resources/app_icon.ico
     - assets/antiresell.png
@@ -143,6 +148,9 @@ flutter:
           weight: 600
         - asset: assets/fonts/MiSans-Bold.ttf
           weight: 700
+    - family: Saira
+      fonts:
+        - asset: assets/fonts/Saira.ttf
     - family: LazerMono
       fonts:
         - asset: assets/fonts/RobotoMono-Regular.ttf

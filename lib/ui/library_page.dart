@@ -21,6 +21,8 @@ import '../network/network_sources_page.dart';
 import '../state/app_state.dart';
 import '../state/ui_preferences.dart';
 import '../theme/apple_design.dart';
+import '../theme/adaptive_contrast.dart';
+import '../theme/font_preferences.dart';
 import '../widgets/apple_ui.dart';
 import '../widgets/interaction_feedback.dart';
 import '../widgets/playlist_picker_dialog.dart';
@@ -28,10 +30,74 @@ import '../widgets/ui_scaling.dart';
 import 'home_pages.dart';
 import 'login.dart';
 import 'listening_statistics_page.dart';
+import 'layout_system.dart';
 import 'page_utils.dart';
 import 'widgets.dart';
 import '../theme/lazer_theme.dart';
 import '../theme/shape_scale.dart';
+
+class _LibraryCounts extends StatelessWidget {
+  const _LibraryCounts({
+    required this.localTracks,
+    required this.playlists,
+    required this.recentTracks,
+  });
+
+  final int localTracks, playlists, recentTracks;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final apple = AppleSemanticColors.of(context);
+    final background = theme.brightness == Brightness.light
+        ? apple.label
+        : apple.secondaryGroupedBackground;
+    final ink = contrastingLabel(background);
+    final figures = theme.textTheme.headlineMedium?.copyWith(
+      color: ink,
+      fontFamily: context.fonts.family.source == FontSource.miSans
+          ? 'Saira'
+          : context.fonts.family.resolvedFamily,
+      fontFeatures: const [FontFeature.tabularFigures()],
+      fontVariations: const [FontVariation('wdth', 112)],
+      height: 1.15,
+    );
+    return ColoredBox(
+      color: background,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final (label, count) in [
+              (context.tr('本地音乐'), localTracks),
+              (context.tr('歌单'), playlists),
+              (context.tr('最近播放'), recentTracks),
+            ])
+              Expanded(
+                child: MergeSemantics(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: theme.textTheme.labelSmall?.copyWith(color: ink),
+                      ),
+                      const SizedBox(height: 3),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('$count', style: figures),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// Library: local files first, then owned playlists and public
 /// recommendations. Local music sits above the playlists so a guest can import
@@ -120,6 +186,17 @@ class AppLibraryPage extends StatelessWidget {
                         trailing: _playlistArrangementButton(context, state),
                         padding: const EdgeInsets.fromLTRB(0, 12, 0, 18),
                       ),
+                      if (LazerLayoutScope.of(context).showLibraryCounts) ...[
+                        ListenableBuilder(
+                          listenable: state.localLibrary,
+                          builder: (context, _) => _LibraryCounts(
+                            localTracks: state.localLibrary.availableCount,
+                            playlists: mine.length,
+                            recentTracks: state.recentTracks.length,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
                       _householdEntries(context, apple, wide: wide),
                       if (state.recentTracks.isNotEmpty) ...<Widget>[
                         const SizedBox(height: 30),
@@ -287,6 +364,7 @@ class AppLibraryPage extends StatelessWidget {
                   settings: const RouteSettings(name: '/listening-statistics'),
                   builder: (_) => AppListeningStatisticsPage(
                     statistics: state.listeningStatistics,
+                    providers: state.musicProviderNames,
                   ),
                 ),
               ),

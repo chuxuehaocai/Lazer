@@ -481,9 +481,7 @@ ThemeData buildAppleTheme({
   // contrast, focus and every widget, it only honours the tones.
   // A skin may ship a separate dark set; without one its light colours are
   // reused verbatim (a paper skin without a night variant still renders).
-  final Map<String, Color> skinColors = dark
-      ? (ui.darkColors.isEmpty ? ui.colors : ui.darkColors)
-      : ui.colors;
+  final Map<String, Color> skinColors = ui.colorsFor(brightness);
   final AppleSemanticColors skinned = applySemanticColorOverrides(
     preset,
     skinColors,
@@ -495,8 +493,7 @@ ThemeData buildAppleTheme({
   final AppleSemanticColors apple = skinned.copyWith(
     accent: accent,
     accentSoft:
-        skinColors['accentSoft'] ??
-        accent.withValues(alpha: dark ? .18 : .12),
+        skinColors['accentSoft'] ?? accent.withValues(alpha: dark ? .18 : .12),
   );
   final ColorScheme scheme = ColorScheme(
     brightness: brightness,
@@ -547,6 +544,9 @@ ThemeData buildAppleTheme({
     shadow: Colors.black,
     scrim: Colors.black,
   );
+  final Color actionFill = skinColors['actionFill'] ?? accent;
+  final OutlinedBorder buttonShape = ui.cutShape ?? const StadiumBorder();
+  final Size buttonSize = Size(52, ui.controlCut > 0 ? 48 : 44);
   final String uiFont = fonts.family.resolvedFamily;
   final TextTheme text = fonts.applyTo(
     appleTextTheme(color: apple.label, fontFamily: uiFont, ui: ui),
@@ -669,47 +669,47 @@ ThemeData buildAppleTheme({
         foregroundColor: apple.secondaryLabel,
         highlightColor: apple.fill,
         hoverColor: apple.fill,
-        shape: const CircleBorder(),
+        shape: ui.cutShape ?? const CircleBorder(),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size(52, 44),
+        minimumSize: buttonSize,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-        backgroundColor: accent,
-        foregroundColor: contrastingLabel(accent),
+        backgroundColor: actionFill,
+        foregroundColor: contrastingLabel(actionFill),
         disabledBackgroundColor: apple.fill,
         disabledForegroundColor: apple.tertiaryLabel,
-        shape: const StadiumBorder(),
+        shape: buttonShape,
         textStyle: text.labelLarge?.copyWith(fontWeight: FontWeight.w600),
         elevation: 0,
       ),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        minimumSize: const Size(52, 44),
+        minimumSize: buttonSize,
         elevation: 0,
         backgroundColor: apple.secondaryGroupedBackground,
         foregroundColor: apple.label,
-        shape: const StadiumBorder(),
+        shape: buttonShape,
         textStyle: text.labelLarge?.copyWith(fontWeight: FontWeight.w600),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(52, 44),
+        minimumSize: buttonSize,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
         foregroundColor: apple.accent,
         side: BorderSide(color: apple.separator),
-        shape: const StadiumBorder(),
+        shape: buttonShape,
         textStyle: text.labelLarge?.copyWith(fontWeight: FontWeight.w600),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        minimumSize: const Size(44, 40),
+        minimumSize: Size(44, ui.controlCut > 0 ? 48 : 40),
         foregroundColor: apple.accent,
-        shape: const StadiumBorder(),
+        shape: buttonShape,
         textStyle: text.labelLarge?.copyWith(fontWeight: FontWeight.w600),
       ),
     ),

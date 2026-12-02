@@ -94,8 +94,8 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
   }
 
   Future<void> _run([String? command]) async {
-    if (_console.busy || !_console.enabled) return;
     final text = command ?? _input.text;
+    if (!_console.enabled || (_console.busy && !(_console.debugging && text.trim().startsWith('/debug ')))) return;
     if (text.trim().isEmpty) return;
     _input.clear();
     _draft = '';
@@ -435,7 +435,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
                                 key: const ValueKey('developer-console-input'),
                                 controller: _input,
                                 focusNode: _focus,
-                                enabled: !_console.busy,
+                                enabled: !_console.busy || _console.debugging,
                                 minLines: 1,
                                 maxLines: 4,
                                 style: mono,
@@ -450,7 +450,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
                           IconButton.filled(
                             key: const ValueKey('developer-console-run'),
                             tooltip: context.tr('执行'),
-                            onPressed: _console.busy
+                            onPressed: _console.busy && !_console.debugging
                                 ? null
                                 : () => unawaited(_run()),
                             icon: _console.busy

@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.16)
+project(lazer_desktop_output_samples LANGUAGES CXX)
+
+find_package(Threads REQUIRED)
+add_library(lazer-output-samples SHARED output_samples.cpp)
+target_compile_features(lazer-output-samples PRIVATE cxx_std_17)
+target_compile_definitions(lazer-output-samples PRIVATE LAZER_OUTPUT_SAMPLES_BUILD)
+target_link_libraries(lazer-output-samples PRIVATE Threads::Threads)
+set_target_properties(lazer-output-samples PROPERTIES
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN YES)
+
+if(WIN32)
+  target_sources(lazer-output-samples PRIVATE wasapi.cpp)
+  target_link_libraries(lazer-output-samples PRIVATE mmdevapi ole32)
+  target_compile_options(lazer-output-samples PRIVATE /W4)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(LAZER_PULSE REQUIRED IMPORTED_TARGET libpulse)
+  target_sources(lazer-output-samples PRIVATE pulse.cpp)
+  target_link_libraries(lazer-output-samples PRIVATE PkgConfig::LAZER_PULSE)
+  target_compile_options(lazer-output-samples PRIVATE -Wall -Wextra)
+else()
+  message(FATAL_ERROR "Desktop output samples require Windows or Linux")
+endif()

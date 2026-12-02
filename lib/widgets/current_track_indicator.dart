@@ -29,39 +29,29 @@ int currentTrackIndex(AppState state, List<Track> tracks) {
   return slot;
 }
 
-/// The leading playback mark shared by song lists and the queue.
+/// Share the queue comparison across visible rows, including duplicate tracks.
+bool Function(int) currentTrackMatcher(AppState? state, List<Track> tracks) {
+  final id = state?.current?.id;
+  if (state == null || id == null) return (_) => false;
+  late final currentIndex = currentTrackIndex(state, tracks);
+  return (index) => tracks[index].id == id && index == currentIndex;
+}
+
+/// Playback mark for a dedicated list column beside the artwork.
 class CurrentTrackIndicator extends StatelessWidget {
   const CurrentTrackIndicator({super.key, required this.state});
 
   final AppState state;
 
-  /// Share this lookup across row builders. Only a visible matching ID needs
-  /// the collection scan, even if the sliver builds many duplicate rows.
   static CurrentTrackIndicator? Function(int) forList(
     AppState? state,
     List<Track> tracks,
   ) {
-    final id = state?.current?.id;
-    if (state == null || id == null) return (_) => null;
-    late final currentIndex = currentTrackIndex(state, tracks);
-    return (index) => tracks[index].id == id && index == currentIndex
-        ? CurrentTrackIndicator(state: state)
-        : null;
+    if (state == null) return (_) => null;
+    final isCurrent = currentTrackMatcher(state, tracks);
+    return (index) =>
+        isCurrent(index) ? CurrentTrackIndicator(state: state) : null;
   }
-
-  Widget overArtwork(BuildContext context, Widget artwork) => Stack(
-    alignment: Alignment.center,
-    children: [
-      artwork,
-      DecoratedBox(
-        decoration: BoxDecoration(
-          color: AppleSemanticColors.of(context).groupedBackground,
-          borderRadius: BorderRadius.circular(5),
-        ),
-        child: Padding(padding: const EdgeInsets.all(3), child: this),
-      ),
-    ],
-  );
 
   @override
   Widget build(BuildContext context) => Center(

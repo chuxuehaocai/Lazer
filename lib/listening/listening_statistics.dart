@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../data/models.dart';
+import '../data/track_platform.dart';
 import '../local/coalescing_writer.dart';
 import '../storage/listening_statistics_store.dart';
 
@@ -24,6 +25,17 @@ class ListeningTrackStatistics {
   final int skipCount;
 }
 
+class ListeningPlatformStatistics {
+  const ListeningPlatformStatistics(
+    this.platform,
+    this.duration,
+    this.playCount,
+  );
+  final String platform;
+  final Duration duration;
+  final int playCount;
+}
+
 class ListeningStatisticsSnapshot {
   const ListeningStatisticsSnapshot({
     required this.totalDuration,
@@ -33,6 +45,7 @@ class ListeningStatisticsSnapshot {
     required this.mostSkipped,
     required this.mostPlayed,
     required this.firstRecordedAt,
+    this.platforms = const [],
   });
 
   final Duration totalDuration;
@@ -42,6 +55,7 @@ class ListeningStatisticsSnapshot {
   final List<ListeningTrackStatistics> mostSkipped;
   final List<ListeningTrackStatistics> mostPlayed;
   final DateTime? firstRecordedAt;
+  final List<ListeningPlatformStatistics> platforms;
 
   int? get peakHour {
     var peak = -1;
@@ -212,7 +226,29 @@ class ListeningStatisticsController extends ChangeNotifier
         final duration = b.duration.compareTo(a.duration);
         return duration != 0 ? duration : a.track.id.compareTo(b.track.id);
       });
+    final platformTotals = <String, (Duration, int)>{};
+    for (final item in statistics) {
+      final platform = trackPlatform(item.track);
+      final previous = platformTotals[platform] ?? (Duration.zero, 0);
+      platformTotals[platform] = (
+        previous.$1 + item.duration,
+        previous.$2 + item.playCount,
+      );
+    }
+    final platforms =
+        [
+          for (final entry in platformTotals.entries)
+            ListeningPlatformStatistics(
+              entry.key,
+              entry.value.$1,
+              entry.value.$2,
+            ),
+        ]..sort((a, b) {
+          final duration = b.duration.compareTo(a.duration);
+          return duration != 0 ? duration : a.platform.compareTo(b.platform);
+        });
     return ListeningStatisticsSnapshot(
+      platforms: List.unmodifiable(platforms),
       totalDuration: Duration(milliseconds: hours.fold(0, (a, b) => a + b)),
       playCount: statistics.fold(0, (sum, item) => sum + item.playCount),
       skipCount: statistics.fold(0, (sum, item) => sum + item.skipCount),

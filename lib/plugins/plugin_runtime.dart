@@ -1,5 +1,6 @@
 // i18n:data — probe failures are displayed by the plugin manager.
 import 'plugin_manifest.dart';
+import 'wasm_console.dart';
 
 /// The operation and lifecycle contract shared by plugin engines.
 abstract interface class PluginRuntime {
@@ -39,7 +40,7 @@ Future<Object?> describePluginRuntime(
   return description;
 }
 
-Future<void> probePluginRuntime(PluginRuntime probe, PluginRuntimeKind kind) async {
+Future<void> probePluginRuntime(PluginRuntime probe, PluginRuntimeKind kind, {PluginManifest? manifest}) async {
   try {
     // start checks the module's ABI exports; describe exercises the JSON ABI.
     try {
@@ -48,7 +49,10 @@ Future<void> probePluginRuntime(PluginRuntime probe, PluginRuntimeKind kind) asy
       if (kind == PluginRuntimeKind.lua) rethrow;
       throw const FormatException('Wasm 插件启动失败，请检查模块和 ABI 导出。');
     }
-    if (kind == PluginRuntimeKind.wasm) await describePluginRuntime(probe, kind);
+    if (kind == PluginRuntimeKind.wasm) {
+      final description = await describePluginRuntime(probe, kind);
+      if (manifest != null) WasmConsoleSpec.parse(manifest, description);
+    }
   } finally {
     await probe.shutdown();
   }

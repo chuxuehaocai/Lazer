@@ -10,6 +10,8 @@
 		A10000000000000000000071 /* MiSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000073 /* MiSans-Regular.ttf */; };
 		A10000000000000000000072 /* MiSans-Semibold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000074 /* MiSans-Semibold.ttf */; };
 		A10000000000000000000082 /* LazerAppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000081 /* LazerAppGroup.swift */; };
+		A100000000000000000000B2 /* LazerAppleAnalysisPlugin.m in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000B1 /* LazerAppleAnalysisPlugin.m */; settings = {COMPILER_FLAGS = "-std=gnu11"; }; };
+		A100000000000000000000B4 /* MediaToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A100000000000000000000B3 /* MediaToolbox.framework */; };
 		A10000000000000000000083 /* LazerAppGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000081 /* LazerAppGroup.swift */; };
 		A10000000000000000000001 /* PlayCountWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* PlayCountWidget.swift */; };
 		A10000000000000000000002 /* LazerPlayCountWidgetExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* LazerPlayCountWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
@@ -72,6 +74,9 @@
 		A10000000000000000000073 /* MiSans-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../assets/fonts/MiSans-Regular.ttf"; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000074 /* MiSans-Semibold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../assets/fonts/MiSans-Semibold.ttf"; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000081 /* LazerAppGroup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LazerAppGroup.swift; sourceTree = "<group>"; };
+		A100000000000000000000B0 /* LazerAppleAnalysisPlugin.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = LazerAppleAnalysisPlugin.h; sourceTree = "<group>"; };
+		A100000000000000000000B1 /* LazerAppleAnalysisPlugin.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LazerAppleAnalysisPlugin.m; sourceTree = "<group>"; };
+		A100000000000000000000B3 /* MediaToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MediaToolbox.framework; path = System/Library/Frameworks/MediaToolbox.framework; sourceTree = SDKROOT; };
 		A10000000000000000000011 /* PlayCountWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayCountWidget.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* LazerPlayCountWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = LazerPlayCountWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000013 /* Widget Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -119,6 +124,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
+				A100000000000000000000B4 /* MediaToolbox.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -129,6 +135,8 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000081 /* LazerAppGroup.swift */,
+				A100000000000000000000B0 /* LazerAppleAnalysisPlugin.h */,
+				A100000000000000000000B1 /* LazerAppleAnalysisPlugin.m */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -413,6 +421,7 @@
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				A10000000000000000000082 /* LazerAppGroup.swift in Sources */,
+				A100000000000000000000B2 /* LazerAppleAnalysisPlugin.m in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

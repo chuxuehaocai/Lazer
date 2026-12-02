@@ -21,6 +21,7 @@ import '../state/song_comments_controller.dart';
 import '../state/detail_requests.dart';
 import '../state/ui_preferences.dart';
 import '../theme/apple_design.dart';
+import '../theme/adaptive_contrast.dart';
 import '../theme/lazer_theme.dart';
 import '../animation/motion_snapshot.dart';
 import '../animation/apple_spring.dart';
@@ -53,6 +54,7 @@ import '../navigation/system_back_gesture.dart';
 import '../player/now_playing_page.dart';
 import '../player/player_page_motion.dart';
 import 'pages.dart';
+import '../ritsu/page.dart';
 import 'player_bar.dart';
 import 'widgets.dart';
 import '../theme/shape_scale.dart';
@@ -88,7 +90,7 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-enum _AppSection { home, search, library, likes, settings }
+enum _AppSection { home, search, library, likes, ritsu, settings }
 
 const double _desktopToolbarHeight = 50;
 
@@ -471,6 +473,10 @@ class _AppShellState extends State<AppShell>
   /// is held back and folded into the rebuild that ends the switch.
   void _onAppStateChanged() {
     if (!mounted) return;
+    if (!state.ritsuEnabled) {
+      _browseHistory.removeWhere((location) => location.section == _AppSection.ritsu);
+      if (_section == _AppSection.ritsu) _section = _AppSection.home;
+    }
     if (_comments && !state.supportsCurrentMusic(MusicCapability.comments)) {
       _comments = false;
     }
@@ -1258,7 +1264,10 @@ class _AppShellState extends State<AppShell>
           // With no artwork behind it, pure black reads as a hole in the
           // window; the dark theme lifts that empty canvas to a deep warm
           // grey instead.
-          final Color canvas = brightness == Brightness.dark && !paintedBackdrop
+          final Color canvas =
+              !skinFlatBackground &&
+                  brightness == Brightness.dark &&
+                  !paintedBackdrop
               ? AppleColors.darkCanvas
               : apple.background;
           final bool backdrop = paintedBackdrop || needsSeed;
@@ -1295,7 +1304,9 @@ class _AppShellState extends State<AppShell>
                   // scaffold must not turn the off-mode background into a hole.
                   backgroundColor:
                       sharedBackground ||
-                          state.backgroundMode == AppBackgroundMode.windowsMica
+                          (!skinFlatBackground &&
+                              state.backgroundMode ==
+                                  AppBackgroundMode.windowsMica)
                       ? Colors.transparent
                       : canvas,
                   body: Stack(
@@ -1340,7 +1351,9 @@ class _AppShellState extends State<AppShell>
                       // high-contrast labels remain readable over arbitrary
                       // artwork.
                       if (!sharedBackground &&
-                          state.backgroundMode != AppBackgroundMode.windowsMica)
+                          (skinFlatBackground ||
+                              state.backgroundMode !=
+                                  AppBackgroundMode.windowsMica))
                         Positioned.fill(
                           child: ColoredBox(
                             // skin: backgroundVeilAlpha（<0 = 内置 .60）
@@ -1637,6 +1650,7 @@ class _AppShellState extends State<AppShell>
       height: LargeScreenMetrics.navBarHeight + 10,
       child: LargeScreenNavBar(
         showLikes: !state.isLocalPlayback,
+        showRitsu: state.ritsuEnabled,
         selected: _largeScreenTab,
         searchActive: _section == _AppSection.search && !_hasOpenDetail,
         canGoBack: _hasOpenDetail,
@@ -1645,6 +1659,7 @@ class _AppShellState extends State<AppShell>
           LargeScreenTab.home => _AppSection.home,
           LargeScreenTab.library => _AppSection.library,
           LargeScreenTab.likes => _AppSection.likes,
+          LargeScreenTab.ritsu => _AppSection.ritsu,
           LargeScreenTab.settings => _AppSection.settings,
         }),
         onSearch: () => _select(_AppSection.search),
@@ -1666,6 +1681,7 @@ class _AppShellState extends State<AppShell>
     _AppSection.home || _AppSection.search => LargeScreenTab.home,
     _AppSection.library => LargeScreenTab.library,
     _AppSection.likes => LargeScreenTab.likes,
+    _AppSection.ritsu => LargeScreenTab.ritsu,
     _AppSection.settings => LargeScreenTab.settings,
   };
 
@@ -1765,6 +1781,7 @@ class _AppShellState extends State<AppShell>
         actions: actions,
       ),
       _AppSection.likes => LargeScreenLikesPage(state: state),
+      _AppSection.ritsu => _ritsuPage(),
       _AppSection.settings => LargeScreenSettingsPage(
         state: state,
         categorized: widget.categorizedSettings,
@@ -1782,12 +1799,19 @@ class _AppShellState extends State<AppShell>
     );
   }
 
+  Widget _ritsuPage({double topInset = 0}) {
+    if (!state.ritsuEnabled) return const SizedBox.shrink();
+    final agent = state.ritsu;
+    return RitsuPage(key: ObjectKey(agent), agent: agent, state: state, topInset: topInset);
+  }
+
   Widget _mobileBottomBar() {
     final sections = [
       _AppSection.home,
       _AppSection.search,
       _AppSection.library,
       if (!state.isLocalPlayback) _AppSection.likes,
+      if (state.ritsuEnabled) _AppSection.ritsu,
       _AppSection.settings,
     ];
     // This surface floats over the page. Only AppleGlass paints a background;
@@ -1833,6 +1857,8 @@ class _AppShellState extends State<AppShell>
                         selectedIcon: const Icon(Icons.favorite_rounded),
                         label: context.tr('我喜欢'),
                       ),
+                    if (state.ritsuEnabled)
+                      const NavigationDestination(icon: Icon(Icons.forum_outlined), label: 'Ritsu'),
                     NavigationDestination(
                       icon: const Icon(Icons.settings_outlined),
                       selectedIcon: const Icon(Icons.settings_rounded),
@@ -1947,6 +1973,10 @@ class _AppShellState extends State<AppShell>
                                 !_comments,
                             onTap: () => _select(_AppSection.likes),
                           ),
+                        if (state.ritsuEnabled)
+                          AppRailItem(icon: Icons.forum_outlined, label: 'Ritsu',
+                            selected: _section == _AppSection.ritsu && !_hasOpenDetail,
+                            onTap: () => _select(_AppSection.ritsu)),
                         const SizedBox(height: 22),
                         SizedBox(
                           height: 33,
@@ -2442,15 +2472,18 @@ class _AppShellState extends State<AppShell>
               detailContext,
               page: (_) => AppListeningStatisticsPage(
                 statistics: state.listeningStatistics,
+                providers: state.musicProviderNames,
               ),
               view: (_) => AppListeningStatisticsPage(
                 statistics: state.listeningStatistics,
+                providers: state.musicProviderNames,
               ),
             ),
           ),
         ),
       ),
       _AppSection.likes => AppLikesPage(state: state, topInset: topInset),
+      _AppSection.ritsu => _ritsuPage(topInset: topInset),
       _AppSection.settings => AppSettingsPage(
         state: state,
         topInset: topInset,
@@ -2597,13 +2630,17 @@ class _Avatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String? url = enlargedArtworkUrl(avatarUrl, sizePx: 96);
+    final solid = LazerThemeTokens.of(
+      context,
+    ).colorsFor(Theme.of(context).brightness)['iconTileFill'];
+    final ink = solid == null ? Colors.white : contrastingLabel(solid);
     final Widget fallback = Center(
       child: signedIn
-          ? Icon(Icons.person_rounded, size: radius * 1.15, color: Colors.white)
+          ? Icon(Icons.person_rounded, size: radius * 1.15, color: ink)
           : Text(
               context.tr(label),
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: Colors.white,
+                color: ink,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -2614,14 +2651,17 @@ class _Avatar extends StatelessWidget {
       alignment: Alignment.center,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            Color.lerp(apple.accent, Colors.white, .18)!,
-            apple.accent,
-          ],
-        ),
+        color: solid,
+        gradient: solid != null
+            ? null
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[
+                  Color.lerp(apple.accent, Colors.white, .18)!,
+                  apple.accent,
+                ],
+              ),
         shape: BoxShape.circle,
       ),
       child: url == null

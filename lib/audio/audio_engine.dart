@@ -90,21 +90,14 @@ abstract interface class StreamingBufferHealthAudioEngine {
   bool restartStream();
 }
 
-/// Optional engine capability: the newest post-DSP mono PCM of what is playing.
+/// The newest mono PCM from the current playback stream.
 ///
-/// The Apple Like Waves visualizer runs a 2048-sample FFT, so it is only as
-/// truthful as the samples it is handed. An engine that owns its decoder (the
-/// native `lazer-audio` session) can publish the block it just processed; an
-/// engine whose decoder lives inside the platform (`just_audio`, media_kit /
-/// `mpv`) has no tap at all and does not mix this in, which is what makes the
-/// visualizer fall back to its explicitly named synthetic shape.
+/// The visualizer reads a bounded window from the active engine and uses the
+/// reported sample rate for its FFT. A bypassed or unavailable tap returns 0.
 ///
-/// The defaults below are the honest answer for "no PCM here": no samples, no
-/// rate. An engine that can publish overrides all three.
-///
-/// The read is bounded (at most one analysis window) and allocates nothing, so a
-/// frame loop may call it on the UI isolate: it is the same class of call as
-/// [AudioEngine.position], which already reads a native snapshot every frame.
+/// Reads return at most one analysis window and reuse the caller's buffer.
+/// Engines with asynchronous platform taps return their latest available window
+/// and refresh it in the background.
 mixin AnalysisSampleSource {
   /// Whether real PCM is available right now.
   ///
@@ -125,6 +118,12 @@ mixin AnalysisSampleSource {
   /// means no samples are ready — not silence, which arrives as a full window of
   /// zeros. [out] is caller-owned and reused, so a frame loop must not retain it.
   int readAnalysisSamples(Float32List out) => 0;
+}
+
+/// A tap on the application's mixed output, independent of its decoders.
+abstract class PlaybackOutputSamples with AnalysisSampleSource {
+  void reset();
+  void dispose();
 }
 
 /// Optional engine capability: a queue the platform keeps decoding across.

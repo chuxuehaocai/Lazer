@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -169,6 +170,28 @@ end}
       }
 
       expect(await run('1 + 2'), '3');
+      await run('/debug attach');
+      await run('/debug break console.lua:2');
+      final paused = Completer<void>();
+      void observe() {
+        if (!paused.isCompleted &&
+            console.entries.lastOrNull?.text.contains(
+                  'breakpoint · console.lua:2',
+                ) ==
+                true) {
+          paused.complete();
+        }
+      }
+
+      console.addListener(observe);
+      final pending = console.execute('local v = 41\nreturn v+1');
+      await paused.future.timeout(const Duration(seconds: 4));
+      console.removeListener(observe);
+      expect(await run('/debug stack'), contains('"v": 41'));
+      await run('/debug continue');
+      await pending;
+      expect(console.entries.any((e) => e.text == '42'), isTrue);
+      await run('/debug detach');
       expect(
         await run(
           'for k,v in pairs(host) do assert(_G[k] == v, k) end; return true',

@@ -38,32 +38,6 @@ class _EmptySource with AnalysisSampleSource {
   bool get hasAnalysisSamples => true;
 }
 
-/// An engine whose decoder lives inside the platform: no tap at all.
-class _TappedOutEngine implements AudioEngine {
-  @override
-  bool get active => true;
-  @override
-  Duration get position => const Duration(seconds: 12);
-  @override
-  Duration? get duration => const Duration(minutes: 3);
-  @override
-  Stream<void> get completed => const Stream<void>.empty();
-  @override
-  Future<void> pause() async {}
-  @override
-  Future<void> play() async {}
-  @override
-  Future<void> seek(Duration position) async {}
-  @override
-  Future<void> setUrl(String url) async {}
-  @override
-  Future<void> setVolume(double volume) async {}
-  @override
-  Future<void> stop() async {}
-  @override
-  void dispose() {}
-}
-
 List<double> _bands(List<double> window, {required double sampleRate}) {
   final SpectrumAnalyzer analyzer = SpectrumAnalyzer(
     sampleRate: sampleRate,
@@ -90,7 +64,7 @@ int _peakBand(List<double> bands) {
 void main() {
   group('real PCM window', () {
     test('takes the engine samples and pads a short window at the front', () {
-      final window = AnalysisSampleWindow(windowSize: 8, syntheticLength: 4);
+      final window = AnalysisSampleWindow(windowSize: 8);
       final source = _ToneSource(frequency: 500, rate: 44100, amplitude: .25);
       expect(window.pull(source), isTrue);
       expect(window.usingRealSamples, isTrue);
@@ -107,79 +81,28 @@ void main() {
     });
 
     test('a short read is left-padded with silence', () {
-      final window = AnalysisSampleWindow(windowSize: 8, syntheticLength: 4);
+      final window = AnalysisSampleWindow(windowSize: 8);
       final partial = _PartialSource(<double>[1, 2, 3]);
       expect(window.pull(partial), isTrue);
       expect(window.samples, <double>[0, 0, 0, 0, 0, 1, 2, 3]);
     });
 
-    test('an engine with nothing to publish falls back instead of zeroing', () {
-      final window = AnalysisSampleWindow(windowSize: 8, syntheticLength: 4);
-      expect(window.pull(_EmptySource()), isFalse);
-      expect(window.usingRealSamples, isFalse);
-      expect(window.realSampleCount, 0);
-
-      // No capability at all: the just_audio/media_kit path. The widget's
-      // `is AnalysisSampleSource` lookup finds nothing and this fallback runs.
-      expect(_TappedOutEngine() is AnalysisSampleSource, isFalse);
-      expect(window.pull(null), isFalse);
+    test('losing a source clears the last samples', () {
+      final window = AnalysisSampleWindow(windowSize: 8);
+      for (final source in [null, _EmptySource()]) {
+        expect(window.pull(_PartialSource([1, 2, 3])), isTrue);
+        expect(window.pull(source), isFalse);
+        expect(window.realSampleCount, 0);
+        expect(window.samples, List<double>.filled(8, 0));
+      }
     });
 
     test('real silence is still real samples, not a fallback', () {
-      final window = AnalysisSampleWindow(windowSize: 8, syntheticLength: 4);
+      final window = AnalysisSampleWindow(windowSize: 8);
       expect(window.pull(_SilentSource()), isTrue);
       expect(window.usingRealSamples, isTrue);
       expect(window.realSampleCount, 8);
       expect(window.samples.every((double value) => value == 0), isTrue);
-    });
-  });
-
-  group('synthetic fallback', () {
-    test('is generated in place and silent at zero level', () {
-      final window = AnalysisSampleWindow(windowSize: 8, syntheticLength: 16);
-      window.fillSynthetic(
-        startSeconds: 1.5,
-        sampleRate: 44100,
-        seed: 7,
-        level: .8,
-      );
-      expect(window.usingRealSamples, isFalse);
-      expect(window.samples, hasLength(16));
-      expect(window.samples.any((double value) => value != 0), isTrue);
-      expect(window.samples.every((double value) => value.abs() <= 1), isTrue);
-
-      window.fillSynthetic(
-        startSeconds: 1.5,
-        sampleRate: 44100,
-        seed: 7,
-        level: 0,
-      );
-      expect(window.samples.every((double value) => value == 0), isTrue);
-    });
-
-    test('moves with the playback clock and the track seed', () {
-      final window = AnalysisSampleWindow(syntheticLength: 16);
-      window.fillSynthetic(
-        startSeconds: 0,
-        sampleRate: 44100,
-        seed: 3,
-        level: .9,
-      );
-      final List<double> first = List<double>.of(window.samples);
-      window.fillSynthetic(
-        startSeconds: 2.25,
-        sampleRate: 44100,
-        seed: 3,
-        level: .9,
-      );
-      expect(window.samples, isNot(equals(first)));
-      window.fillSynthetic(
-        startSeconds: 0,
-        sampleRate: 44100,
-        seed: 33,
-        level: .9,
-      );
-      expect(window.samples, isNot(equals(first)));
     });
   });
 
@@ -207,28 +130,6 @@ void main() {
       // The same window read at 48 kHz moves past the 527 Hz edge: this is why
       // the visualizer takes the rate from the engine instead of assuming it.
       expect(_peakBand(_bands(window.samples, sampleRate: 48000)), 3);
-    });
-
-    test('the synthetic path is a different signal from real PCM', () {
-      final realWindow = AnalysisSampleWindow();
-      expect(realWindow.pull(_ToneSource(frequency: 1000)), isTrue);
-      final List<double> real = _bands(realWindow.samples, sampleRate: 44100);
-
-      final syntheticWindow = AnalysisSampleWindow();
-      syntheticWindow.fillSynthetic(
-        startSeconds: 12,
-        sampleRate: 44100,
-        seed: 42,
-        level: .8,
-      );
-      final List<double> synthetic = _bands(
-        syntheticWindow.samples,
-        sampleRate: 44100,
-      );
-
-      expect(synthetic, isNot(equals(real)));
-      expect(_peakBand(synthetic), isNot(3));
-      expect(synthetic.any((double value) => value != 0), isTrue);
     });
   });
 }

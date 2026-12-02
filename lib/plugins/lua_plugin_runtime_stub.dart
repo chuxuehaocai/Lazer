@@ -1,5 +1,6 @@
 // i18n:data — platform-support messages are interface keys shown by the plugin
 // UI through `context.tr`.
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'plugin_manifest.dart';
 import 'plugin_page_navigation.dart';
 import 'plugin_runtime.dart';
@@ -10,6 +11,11 @@ import '../state/ui_preferences.dart';
 /// network plugins are enabled by the native client where ZIP storage and
 /// isolates are available.
 class LuaPluginRuntime implements PluginRuntime {
+  final debugPause = ValueNotifier<Map<String, dynamic>?>(null);
+  Future<Map<String, dynamic>> debugControl(
+    String action, [
+    Map<String, dynamic> args = const {},
+  ]) => Future.error(UnsupportedError('Lua VM unavailable'));
   bool get acceptsCalls => false;
   int get sessionRevision => 0;
   LuaPluginRuntime({
@@ -17,6 +23,7 @@ class LuaPluginRuntime implements PluginRuntime {
     required this.sources,
     this.resources = const <String, String>{},
     required this.dataDirectory,
+    this.developmentPreview = false,
     this.timeout = const Duration(seconds: 40),
     this.instructionLimit = kLuaVmInstructionLimitDefault,
     this.httpHandler,
@@ -41,6 +48,7 @@ class LuaPluginRuntime implements PluginRuntime {
   final Map<String, String> sources;
   final Map<String, String> resources;
   final String dataDirectory;
+  final bool developmentPreview;
   final Duration timeout;
   int instructionLimit;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>)?
@@ -99,6 +107,8 @@ class LuaPluginRuntime implements PluginRuntime {
   @override
   void close() {}
   void updateProxy({required ProxyMode mode, String? endpoint}) {}
+  Future<List<String>> reloadModule(String path, String source) =>
+      evaluate(source);
   Future<List<String>> evaluate(String source) =>
       Future.error(const PluginException('当前平台不支持 Lua 插件运行时。'));
 }

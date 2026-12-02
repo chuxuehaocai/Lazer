@@ -79,6 +79,11 @@ include(flutter/generated_plugins.cmake)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native"
   "${CMAKE_BINARY_DIR}/lazer-native-audio")
 
+# The system playback path uses a separate PulseAudio capture library.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native/desktop-output-samples"
+  "${CMAKE_BINARY_DIR}/lazer-output-samples")
+add_dependencies(${BINARY_NAME} lazer-output-samples)
+
 
 # === Installation ===
 # By default, "installing" just makes a relocatable bundle in the build
@@ -114,6 +119,8 @@ endforeach(bundled_library)
 # The native audio engine lands in the bundle's lib/ directory, which the runner
 # also puts on the loader path.
 lazer_install_native_audio("${INSTALL_BUNDLE_LIB_DIR}")
+install(TARGETS lazer-output-samples LIBRARY DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
 
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/linux/")

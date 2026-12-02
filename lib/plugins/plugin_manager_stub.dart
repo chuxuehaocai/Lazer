@@ -4,6 +4,7 @@ import '../state/build_safe_notifier.dart';
 import 'package:flutter/foundation.dart';
 
 import 'plugin_manifest.dart';
+import 'wasm_console.dart';
 import 'plugin_page_navigation.dart';
 import 'plugin_data_access.dart';
 import '../gateway/music_gateway.dart';
@@ -23,6 +24,7 @@ class InstalledPlugin {
     this.error,
   });
   final PluginManifest manifest;
+  WasmConsoleSpec? console;
   bool enabled;
   bool networkGranted = false;
   bool socketGranted = false;
@@ -68,6 +70,8 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   LazerThemeTokens? get activeTheme => null;
   LazerLayoutDefinition? get activeLayout => null;
   int get skinRevision => 0;
+  Future<WasmConsoleSession> openConsole(InstalledPlugin plugin, String language) async =>
+      throw UnsupportedError('Wasm console unavailable');
   bool busy = false;
   PluginPageNavigation? pageNavigation;
   Future<Object?> Function(Map<String, dynamic> spec)? onPlayerControl;

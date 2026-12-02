@@ -117,7 +117,7 @@ class _AppArtistPageState extends State<AppArtistPage>
     final ArtistRef artist = _details?.artist ?? widget.artist;
     final tracks = _details?.tracks ?? const <Track>[];
     final popular = tracks.take(9).toList();
-    final indicatorAt = CurrentTrackIndicator.forList(widget.state, tracks);
+    final isCurrent = currentTrackMatcher(widget.state, tracks);
     final List<Album> fullAlbums = _albums
         .where((album) => album.releaseGroup == AlbumReleaseGroup.album)
         .toList();
@@ -202,7 +202,7 @@ class _AppArtistPageState extends State<AppArtistPage>
                             width: width,
                             child: AppArtistTrackCard(
                               track: popular[i],
-                              currentIndicator: indicatorAt(i),
+                              current: isCurrent(i),
                               onTap: () =>
                                   widget.state.playQueue(tracks, startIndex: i),
                             ),

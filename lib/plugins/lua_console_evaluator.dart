@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:typed_data';
+import 'lua_vm_debugger.dart';
 
 import 'package:lua_dardo_plus/lua.dart';
 // The interpreter exposes instruction dispatch on its implementation.
@@ -22,10 +24,16 @@ class LuaInstructionBudgetException implements Exception {
 /// Plugin calls and interactive chunks share a configurable budget across nested
 /// calls, including protected calls, so loops cannot freeze the UI.
 class ConsoleCapableLuaState extends LuaStateImpl {
-  ConsoleCapableLuaState({this.consoleInstructionBudget = 20000});
+  ConsoleCapableLuaState({this.consoleInstructionBudget = 20000}) {
+    inspectionFailure = debugger.captureFailure;
+  }
 
   /// Budget for interactive snippets. A negative value means unlimited.
   int consoleInstructionBudget;
+  late final debugger = LuaVmDebugger(this);
+
+  ThreadStatus _loadConsole(String source) =>
+      load(Uint8List.fromList(utf8.encode(source)), '@console.lua', 't');
   int? _remaining;
   int _budget = 0;
 
@@ -95,14 +103,14 @@ class ConsoleCapableLuaState extends LuaStateImpl {
       final text = source.startsWith('=') ? source.substring(1) : source;
       var expression = false;
       try {
-        expression = loadString('return $text') == ThreadStatus.luaOk;
+        expression = _loadConsole('return $text') == ThreadStatus.luaOk;
       } catch (_) {
         // This interpreter throws parser exceptions instead of always returning
         // luaErrSyntax. Retry assignments/statements with a clean stack.
       }
       if (!expression) {
         setTop(0);
-        if (loadString(text) != ThreadStatus.luaOk) {
+        if (_loadConsole(text) != ThreadStatus.luaOk) {
           throw FormatException(toStr(-1) ?? 'Invalid Lua source');
         }
       }

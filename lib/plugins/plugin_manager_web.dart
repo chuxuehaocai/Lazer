@@ -17,6 +17,8 @@ import '../ui/layout_system.dart';
 import 'lua_plugin_runtime.dart';
 import 'lua_theme_engine.dart';
 import 'plugin_manifest.dart';
+import 'wasm_console.dart';
+import 'wasm_console_web.dart';
 import 'plugin_page_navigation.dart';
 import 'plugin_runtime.dart';
 import 'plugin_host_bridge.dart';
@@ -34,6 +36,7 @@ class InstalledPlugin {
   });
 
   final PluginManifest manifest;
+  WasmConsoleSpec? console;
   bool enabled;
   bool networkGranted = false;
   bool socketGranted = false;
@@ -393,6 +396,14 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     _notify();
   }
 
+  Future<WasmConsoleSession> openConsole(InstalledPlugin plugin, String language) async {
+    final spec = plugin.console;
+    if (busy || spec == null || !plugin.enabled || plugin.runtime == null || !_plugins.contains(plugin)) {
+      throw StateError('Console is inactive');
+    }
+    return prepareWasmConsole(plugin.manifest.id, spec, language);
+  }
+
   static Uint8List _decodeWasm(Object? encoded) {
     const maxEncodedLength = ((maxPluginFileBytes + 2) ~/ 3) * 4;
     if (encoded is! String || encoded.length > maxEncodedLength ||
@@ -547,6 +558,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       plugin.runtime = runtime;
       await runtime.start();
       final description = await describePluginRuntime(runtime, plugin.manifest.runtime);
+      plugin.console = WasmConsoleSpec.parse(plugin.manifest, description);
       final skin = await LuaThemeEngine.load(runtime, description);
       plugin.theme = skin?.theme;
       plugin.layout = skin?.layout;
@@ -712,7 +724,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
         onPageAdded: probePage,
         onPageEdited: probePageEdit,
       );
-      await probePluginRuntime(probe, manifest.runtime);
+      await probePluginRuntime(probe, manifest.runtime, manifest: manifest);
       final previous = _plugins.where((v) => v.manifest.id == manifest.id).firstOrNull;
       final prefs = await SharedPreferences.getInstance();
       final key = _key(manifest.id);
@@ -739,6 +751,9 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       _plugins.remove(previous);
       _plugins.add(plugin);
       try {
+        if (manifest.consoleImage != null) {
+          await storeConsoleImage(manifest.id, package.files[manifest.consoleImage]!);
+        }
         // Publish a fresh record before Lua startup can persist settings/grants.
         // A failure restores the complete old record, including the old code.
         if (!await prefs.setString(key, jsonEncode(record))) {
@@ -749,12 +764,19 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
           if (plugin.error != null) throw const PluginException('新插件无法启动，已保留旧版本。');
         }
         await afterChange?.call();
+        if (previous?.manifest.consoleImage != null && manifest.consoleImage == null) {
+          await removeConsoleImage(manifest.id);
+        }
         return plugin;
       } catch (_) {
         plugin.dataAccess.suspend();
         await plugin.runtime?.shutdown();
         MediaRequestRules.remove(manifest.id);
         _plugins.remove(plugin);
+        if (previous?.manifest.consoleImage == null && manifest.consoleImage != null) {
+          // Restore metadata even when browser storage itself is unavailable.
+          try { await removeConsoleImage(manifest.id); } catch (_) {}
+        }
         if (previousRaw == null) {
           await prefs.remove(key);
         } else {
@@ -1008,6 +1030,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       _plugins.remove(plugin);
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_key(id));
+      if (plugin.manifest.consoleImage != null) await removeConsoleImage(id);
       await afterChange?.call();
     } finally {
       busy = false;

@@ -8,7 +8,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:pointycastle/export.dart' as pc;
 import 'package:lua_dardo_plus/lua.dart';
 import 'package:path/path.dart' as p;
@@ -25,6 +25,9 @@ import 'lua_console_evaluator.dart';
 import 'lua_host_pages.dart';
 import 'plugin_page_navigation.dart';
 import 'lua_vm_probe.dart';
+import 'lua_dev_modules.dart';
+import 'lua_debug_clock.dart';
+import 'lua_vm_debugger.dart';
 import '../diagnostics/app_log.dart';
 import '../utils/system_http.dart';
 import '../state/ui_preferences.dart';
@@ -41,6 +44,7 @@ class LuaPluginRuntime implements PluginRuntime {
     required this.sources,
     this.resources = const <String, String>{},
     required this.dataDirectory,
+    this.developmentPreview = false,
     this.timeout = const Duration(seconds: 40),
     this.instructionLimit = kLuaVmInstructionLimitDefault,
     this.httpHandler,
@@ -67,6 +71,7 @@ class LuaPluginRuntime implements PluginRuntime {
   /// Read-only text files shipped in the plugin package.
   final Map<String, String> resources;
   final String dataDirectory;
+  final bool developmentPreview;
   final Duration timeout;
   int instructionLimit;
 
@@ -124,7 +129,26 @@ class LuaPluginRuntime implements PluginRuntime {
   /// running past disposal, which is both a leak and - in widget tests - an
   /// "A Timer is still pending even after the widget tree was disposed" failure.
   /// Holding the timer here lets teardown cancel it synchronously.
-  final Map<int, Timer> _guards = {};
+  final Map<int, LuaDebugClock> _guards = {};
+  final debugPause = ValueNotifier<Map<String, dynamic>?>(null);
+
+  Future<Map<String, dynamic>> debugControl(
+    String action, [
+    Map<String, dynamic> args = const {},
+  ]) async {
+    await start();
+    if (_closed || _commands == null) throw StateError('Closed Lua VM');
+    final id = ++_serial;
+    final result = _pending[id] = Completer<Object?>();
+    try {
+      _commands!.send({'id': id, 'debug': action, 'args': args});
+      return Map<String, dynamic>.from(
+        await result.future.timeout(timeout) as Map,
+      );
+    } finally {
+      _pending.remove(id);
+    }
+  }
 
   /// The startup handshake, so teardown can settle a VM that never signalled
   /// ready instead of leaving its guard to expire on its own.
@@ -213,8 +237,8 @@ class LuaPluginRuntime implements PluginRuntime {
   }
 
   /// Starts the clock for one call; the caller must [Timer.cancel] it.
-  Timer _armGuard(int id, Completer<Object?> result, Duration budget) {
-    final guard = Timer(budget, () {
+  void _armGuard(int id, Completer<Object?> result, Duration budget) {
+    final guard = LuaDebugClock(debugPause, budget, () {
       _guards.remove(id);
       if (result.isCompleted) return;
       result.completeError(
@@ -222,7 +246,6 @@ class LuaPluginRuntime implements PluginRuntime {
       );
     });
     _guards[id] = guard;
-    return guard;
   }
 
   void _disarmGuard(int id) {
@@ -238,6 +261,7 @@ class LuaPluginRuntime implements PluginRuntime {
       guard.cancel();
     }
     _guards.clear();
+    debugPause.value = null;
     for (final pending in _pending.values) {
       if (!pending.isCompleted) pending.completeError(error);
     }
@@ -272,6 +296,8 @@ class LuaPluginRuntime implements PluginRuntime {
       if (message is SendPort) {
         _commands = message;
         if (!ready.isCompleted) ready.complete();
+      } else if (message is Map && message.containsKey('debugPause')) {
+        debugPause.value = message['debugPause'] as Map<String, dynamic>?;
       } else if (message is Map && message['hostHttp'] is Map) {
         final reply = message['reply'] as SendPort;
         try {
@@ -324,8 +350,10 @@ class LuaPluginRuntime implements PluginRuntime {
               onPageEdited == null
                   ? throw const FormatException('Plugin pages are unavailable')
                   : await onPageEdited!(spec),
-            'pageNavigation' =>
-              await dispatchLuaPageNavigation(pageNavigation?.call(), spec),
+            'pageNavigation' => await dispatchLuaPageNavigation(
+              pageNavigation?.call(),
+              spec,
+            ),
             'playerControl' =>
               onPlayerControl == null
                   ? throw const FormatException('Player control is unavailable')
@@ -359,7 +387,13 @@ class LuaPluginRuntime implements PluginRuntime {
             'stack': '${message['startupStack']}',
         });
         if (!ready.isCompleted) {
-          ready.completeError(const PluginException('插件启动失败，请检查 Lua 源码。'));
+          ready.completeError(
+            developmentPreview
+                ? PluginException(
+                    _boundedDetail('${message['startupError']}', 1500),
+                  )
+                : const PluginException('插件启动失败，请检查 Lua 源码。'),
+          );
         }
         close();
       } else if (message is List) {
@@ -380,6 +414,14 @@ class LuaPluginRuntime implements PluginRuntime {
         final waiter = _pending.remove(message['id']);
         if (message['error'] == true) {
           final detail = message['detail'] as String? ?? '插件请求失败。';
+          if (message['luaStack'] case final List frames
+              when frames.isNotEmpty) {
+            AppLog.shared.event('lua.vm', 'exception', {
+              'plugin': manifest.id,
+              'request': message['id'],
+              'frames': frames,
+            });
+          }
           // Interactive chunks carry the frames they died in; plugin
           // operations never do.
           final traceback = message['stack'] as String?;
@@ -408,6 +450,7 @@ class LuaPluginRuntime implements PluginRuntime {
           'sources': sources,
           'resources': resources,
           'data': dataDirectory,
+          'developmentPreview': developmentPreview,
           'instructionLimit': instructionLimit,
           'externalHttp': httpHandler != null,
           'networkGranted': networkGranted,
@@ -653,7 +696,13 @@ class LuaPluginRuntime implements PluginRuntime {
   }
 
   /// Runs an interactive chunk on the same serial queue as plugin operations.
-  Future<List<String>> evaluate(String source) async {
+  Future<List<String>> evaluate(String source) =>
+      _debugCommand({'source': source});
+
+  Future<List<String>> reloadModule(String path, String source) =>
+      _debugCommand({'modulePath': path, 'source': source});
+
+  Future<List<String>> _debugCommand(Map<String, String> command) async {
     final result = Completer<List<String>>();
     _calls = _calls.then((_) async {
       final clock = Stopwatch()..start();
@@ -665,7 +714,7 @@ class LuaPluginRuntime implements PluginRuntime {
         _pending[id] = pending;
         _armGuard(id, pending, timeout);
         try {
-          _commands!.send({'id': id, 'source': source});
+          _commands!.send({'id': id, ...command});
           final value = await pending.future;
           final List<String> output = List<String>.from(value as List);
           AppLog.shared.event('lua.vm', 'evaluate', <String, Object?>{
@@ -804,6 +853,7 @@ Future<void> _runPlugin(Map<String, dynamic> config) async {
     Map<String, String>.from(config['sources'] as Map),
     Map<String, String>.from(config['resources'] as Map? ?? const {}),
     config['data'] as String,
+    developmentPreview: config['developmentPreview'] == true,
     instructionLimit:
         (config['instructionLimit'] as int?) ?? kLuaVmInstructionLimitDefault,
     externalHttp: config['externalHttp'] == true
@@ -865,6 +915,8 @@ Future<void> _runPlugin(Map<String, dynamic> config) async {
         ? (record) => output.send({'hostLog': record})
         : null,
   );
+  host.lua.debugger.onPause = (snapshot) =>
+      output.send({'debugPause': snapshot});
   try {
     await host.initialize();
     output.send(commands.sendPort);
@@ -880,6 +932,22 @@ Future<void> _runPlugin(Map<String, dynamic> config) async {
   Future<void> tail = Future.value();
   commands.listen((dynamic request) {
     if (request is! Map) return;
+    if (request['debug'] case final String action) {
+      try {
+        final value = host.lua.debugger.command(
+          action,
+          Map<String, dynamic>.from(request['args'] as Map),
+        );
+        output.send({'id': request['id'], 'value': value});
+      } catch (e) {
+        output.send({
+          'id': request['id'],
+          'error': true,
+          'detail': e.toString(),
+        });
+      }
+      return;
+    }
     if (request['action'] == 'close') {
       unawaited(() async {
         await host.closeSockets();
@@ -907,7 +975,16 @@ Future<void> _runPlugin(Map<String, dynamic> config) async {
     }
     tail = tail.then((_) async {
       try {
-        final value = request['source'] is String
+        final value = request['modulePath'] is String
+            ? await replacePluginModule(
+                host.lua,
+                host.sources,
+                host.manifest.entry,
+                request['modulePath'],
+                request['source'],
+                host.instructionLimit,
+              )
+            : request['source'] is String
             ? await host.lua.evaluate(request['source'] as String)
             : await host.invoke(
                 request['operation'] as String,
@@ -934,13 +1011,19 @@ Future<void> _runPlugin(Map<String, dynamic> config) async {
         output.send({
           'id': request['id'],
           'error': true,
-          'detail': consoleRequest
+          'detail': consoleRequest || host.developmentPreview
               ? _boundedDetail('$error')
               : '插件请求失败，请重试或更新插件。',
           // The frames the chunk died in. `lua_dardo_plus` formats its errors
           // as `[chunk:line] message` but has no Lua call stack, so this Dart
           // stack is the only traceback a console session can echo.
-          if (consoleRequest) 'stack': _boundedDetail('$stack'),
+          'luaStack': host.lua.debugger.failureFrames(error),
+          if (consoleRequest)
+            'stack': [
+              for (final frame in host.lua.debugger.failureFrames(error))
+                "${frame['file']}:${frame['line']}",
+              _boundedDetail('$stack'),
+            ].join('\n'),
           'code':
               error is LuaInstructionBudgetException ||
                   (error is StateError &&
@@ -963,6 +1046,7 @@ class _PluginHost {
     this.sources,
     this.resources,
     this.dataPath, {
+    this.developmentPreview = false,
     this.instructionLimit = kLuaVmInstructionLimitDefault,
     this.externalHttp,
     this.networkGranted = false,
@@ -979,6 +1063,7 @@ class _PluginHost {
   final Map<String, String> sources;
   final Map<String, String> resources;
   final String dataPath;
+  final bool developmentPreview;
   int instructionLimit;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>)?
   externalHttp;
@@ -1016,7 +1101,7 @@ class _PluginHost {
   }
 
   Future<void> initialize() async {
-    if (manifest.storage) {
+    if (manifest.storage && !developmentPreview) {
       final file = File(p.join(dataPath, 'storage.json'));
       if (await file.exists() && await file.length() <= 1024 * 1024) {
         try {
@@ -1036,6 +1121,7 @@ class _PluginHost {
       'loadfile',
       'load',
       'loadstring',
+      if (developmentPreview) 'coroutine',
       'require',
       'print',
     ]) {
@@ -1060,6 +1146,24 @@ class _PluginHost {
     sync('_url_encode', (l) => Uri.encodeComponent(l.checkString(1)!));
     sync('_url_decode', (l) => Uri.decodeComponent(l.checkString(1)!));
     sync('_host_info', (_) => _hostInfo());
+    sync('_debug', (state) {
+      final action = state.checkString(1)!;
+      if (!const {
+        'status',
+        'stack',
+        'trace',
+        'events',
+        'break',
+        'remove',
+        'pause',
+      }.contains(action)) {
+        throw ArgumentError('Unsupported guest debug command');
+      }
+      final args = state.isNoneOrNil(2)
+          ? <String, dynamic>{}
+          : Map<String, dynamic>.from(_read(state, 2) as Map);
+      return lua.debugger.command(action, args);
+    });
     sync('_resource', (l) {
       final path = l.checkString(1)!;
       if (!PluginManifest.safePath(path)) {
@@ -1149,12 +1253,15 @@ class _PluginHost {
         'plugin': manifest.id,
         'message': message.length > 2048 ? message.substring(0, 2048) : message,
       };
+      final stack = LuaVmDebugger.frames(lua.inspectionStack, locals: false);
+      if (stack.isNotEmpty) fields['stack'] = stack;
       final data = l.isNoneOrNil(3) ? null : _read(l, 3);
       if (data is Map) fields['data'] = Map<String, dynamic>.from(data);
       if (onLog != null) {
         onLog!({
           'level': level,
           'message': fields['message'],
+          if (stack.isNotEmpty) 'stack': stack,
           if (fields['data'] != null) 'data': fields['data'],
         });
       } else {
@@ -1330,20 +1437,7 @@ class _PluginHost {
       l.insert(1);
       return l.getTop();
     });
-    final moduleBuffers = StringBuffer();
-    moduleBuffers.writeln('local module_loaders = {}');
-    for (final entry in sources.entries.where(
-      (entry) => entry.key != manifest.entry,
-    )) {
-      final moduleName = entry.key
-          .substring(0, entry.key.length - 4)
-          .replaceAll('/', '.');
-      moduleBuffers.writeln(
-        'module_loaders[${jsonEncode(moduleName)}] = function()',
-      );
-      moduleBuffers.writeln(entry.value);
-      moduleBuffers.writeln('end');
-    }
+    preparePluginModules(lua, sources, manifest.entry);
     final bootstrap =
         '''
 local function page_edit(operation, spec)
@@ -1386,17 +1480,7 @@ host = { json_encode = _json_encode, json_decode = _json_decode,
   colors = _colors, set_colors = _set_colors,
   file = _file, files = _file, sleep = _sleep }
 $pluginFrontendLua
-$moduleBuffers
-local modules = {}
-function require(name)
-  if modules[name] ~= nil then return modules[name] end
-  local loader = module_loaders[name]
-  if loader == nil then error("unknown module: " .. tostring(name)) end
-  local result = loader()
-  if result == nil then result = true end
-  modules[name] = result
-  return result
-end
+$luaDevModules
 ''';
     if (!await lua.withInstructionBudget(
       instructionLimit,
@@ -1411,9 +1495,8 @@ end
     );
     await requireAsyncHostCalls(lua);
     final source = sources[manifest.entry];
-    if (source == null || lua.loadString(source) != ThreadStatus.luaOk) {
-      throw const FormatException('Invalid entry');
-    }
+    if (source == null) throw const FormatException('Missing entry');
+    loadPluginChunk(lua, manifest.entry, source);
     await lua.withInstructionBudget(
       instructionLimit,
       () => lua.callAsync(0, 1),
@@ -1460,6 +1543,7 @@ end
 
   Map<String, dynamic> _hostInfo() => {
     'runtime': 'native',
+    'developmentPreview': developmentPreview,
     'plugin': manifest.id,
     'name': manifest.name,
     'version': manifest.version,
@@ -1480,6 +1564,8 @@ end
       'navigation': manifest.navigation,
     },
     'features': [
+      'lua_dev_modules_v1',
+      'lua_debug_v1',
       'http',
       'crypto',
       'drm',
@@ -1508,6 +1594,10 @@ end
     final encoded = jsonEncode(next);
     if (utf8.encode(encoded).length > 1024 * 1024) {
       throw const FormatException('Storage full');
+    }
+    if (developmentPreview) {
+      storage = next;
+      return;
     }
     final directory = Directory(dataPath)..createSync(recursive: true);
     final temp = File(p.join(directory.path, 'storage.tmp'));

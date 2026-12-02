@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../l10n/app_localizations.dart';
+import '../data/track_platform.dart';
 import '../listening/listening_statistics.dart';
 import '../theme/apple_design.dart';
 import '../widgets/apple_ui.dart';
@@ -15,7 +16,12 @@ import '../theme/shape_scale.dart';
 
 /// The device's own listening history, including local and streamed music.
 class AppListeningStatisticsPage extends StatefulWidget {
-  const AppListeningStatisticsPage({super.key, required this.statistics});
+  const AppListeningStatisticsPage({
+    super.key,
+    required this.statistics,
+    this.providers = const {},
+  });
+  final Map<String, String> providers;
 
   final ListeningStatisticsController statistics;
 
@@ -80,6 +86,40 @@ class _AppListeningStatisticsPageState extends State<AppListeningStatisticsPage>
                       ),
                     )
                   else ...<Widget>[
+                    AppleGroupedCard(
+                      margin: EdgeInsets.zero,
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const AppSectionHeader(title: '听歌平台'),
+                            for (final item in data.platforms) ...[
+                              const SizedBox(height: 12),
+                              Text(
+                                context.tr(
+                                  trackPlatformLabel(
+                                    item.platform,
+                                    widget.providers,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${_listeningDuration(context, item.duration)} · ${context.tr('播放次数')} ${item.playCount}',
+                              ),
+                              const SizedBox(height: 4),
+                              LinearProgressIndicator(
+                                value: data.totalDuration.inMilliseconds > 0
+                                    ? item.duration.inMilliseconds /
+                                          data.totalDuration.inMilliseconds
+                                    : 0,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
                     _HourlyCard(
                       key: ValueKey(_range),
                       durations: data.hourlyDuration,
@@ -386,7 +426,9 @@ class _HourlyCardState extends State<_HourlyCard>
                 excludeSemantics: true,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(6 * AppleShape.scaleOf(context)),
+                    borderRadius: BorderRadius.circular(
+                      6 * AppleShape.scaleOf(context),
+                    ),
                     border: Border.all(
                       color: _focused ? apple.accent : Colors.transparent,
                     ),
@@ -433,7 +475,9 @@ class _HourlyCardState extends State<_HourlyCard>
                                               : apple.accent.withValues(
                                                   alpha: .38,
                                                 ),
-                                          borderRadius: BorderRadius.circular(3 * AppleShape.scaleOf(context)),
+                                          borderRadius: BorderRadius.circular(
+                                            3 * AppleShape.scaleOf(context),
+                                          ),
                                         ),
                                       ),
                                     ),

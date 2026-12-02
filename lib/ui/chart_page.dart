@@ -260,7 +260,7 @@ class _AppChartPageState extends State<AppChartPage>
                   sliver: ListenableBuilder(
                     listenable: widget.state,
                     builder: (context, _) {
-                      final indicatorAt = CurrentTrackIndicator.forList(
+                      final isCurrent = currentTrackMatcher(
                         widget.state,
                         tracks,
                       );
@@ -273,9 +273,8 @@ class _AppChartPageState extends State<AppChartPage>
                           final slot = slots[index];
                           return _ChartTrackRow(
                             entry: entry,
-                            currentIndicator: _selecting || slot == null
-                                ? null
-                                : indicatorAt(slot),
+                            current:
+                                !_selecting && slot != null && isCurrent(slot),
                             selectionMode: _selecting,
                             selected: _selected.contains(track?.id),
                             matching: _matching && track == null,
@@ -450,7 +449,7 @@ class _ChartIssuePicker extends StatelessWidget {
 class _ChartTrackRow extends StatelessWidget {
   const _ChartTrackRow({
     required this.entry,
-    this.currentIndicator,
+    required this.current,
     this.matching = false,
     this.onTap,
     this.onLongPress,
@@ -459,7 +458,7 @@ class _ChartTrackRow extends StatelessWidget {
     this.selected = false,
   });
   final ChartEntry entry;
-  final CurrentTrackIndicator? currentIndicator;
+  final bool current;
   final bool matching;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -533,14 +532,13 @@ class _ChartTrackRow extends StatelessWidget {
                   url: entry.track?.coverUrl ?? entry.coverUrl,
                   size: 44,
                   radius: 6,
-                  currentIndicator: currentIndicator,
                 ),
               ],
             ),
           ),
-          titleTextStyle: Theme.of(
-            context,
-          ).textTheme.bodyMedium?.copyWith(color: apple.label),
+          titleTextStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: current ? apple.accent : apple.label,
+          ),
           subtitleTextStyle: Theme.of(
             context,
           ).textTheme.bodySmall?.copyWith(color: apple.secondaryLabel),

@@ -18,6 +18,7 @@ import '../widgets/spring_buttons.dart';
 import '../widgets/build_safe_state.dart';
 import '../plugins/plugin_package.dart';
 import 'plugin_market_page.dart';
+import 'plugin_console_page.dart';
 import '../theme/shape_scale.dart';
 
 String _errorText(Object error) =>
@@ -298,6 +299,22 @@ class _PluginRow extends StatelessWidget {
               ],
             ),
           ),
+          if (plugin.enabled && plugin.runtime != null && plugin.console != null)
+            IconButton(
+              icon: const Icon(Icons.terminal_rounded),
+              tooltip: context.tr('控制台'),
+              onPressed: manager.busy ? null : () {
+                final language = Localizations.localeOf(context).toLanguageTag();
+                final runtime = plugin.runtime;
+                Widget console(BuildContext _) => PluginConsolePage(
+                  manager: manager,
+                  plugin: plugin,
+                  runtime: runtime!,
+                  language: language,
+                );
+                SettingsDetailHost.open(context, page: console, view: console);
+              },
+            ),
           Switch(
             value: plugin.enabled,
             onChanged: manager.busy

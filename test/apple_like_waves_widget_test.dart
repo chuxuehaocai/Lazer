@@ -22,7 +22,7 @@ class _ToneEngine with AnalysisSampleSource implements AudioEngine {
   VoidCallback? afterRead;
 
   @override
-  bool get hasAnalysisSamples => true;
+  bool hasAnalysisSamples = true;
 
   @override
   double get analysisSampleRate => rate;
@@ -62,7 +62,7 @@ class _ToneEngine with AnalysisSampleSource implements AudioEngine {
   void dispose() {}
 }
 
-/// An engine without a PCM tap: just_audio, media_kit, `mpv`.
+/// Playback transport with no analysis capability.
 class _OpaqueEngine implements AudioEngine {
   int volumeWrites = 0;
 
@@ -294,22 +294,34 @@ void main() {
     },
   );
 
-  testWidgets('an engine without a tap keeps animating on the fallback', (
+  testWidgets('playing without a PCM tap leaves the capsules at rest', (
     tester,
   ) async {
-    final _OpaqueEngine engine = _OpaqueEngine();
-    final state = _PlaybackState(engine);
+    final state = _PlaybackState(_OpaqueEngine());
     addTearDown(state.dispose);
     await _mount(tester, state);
     await _frames(tester, 24);
-    final playing = _peak(tester);
-    expect(playing, greaterThan(4));
-    state.report(playing: false);
-    await _frames(tester, 4);
-    expect(_peak(tester), inExclusiveRange(4, playing));
-    await tester.pumpAndSettle(const Duration(milliseconds: 16));
     expect(_heights(tester), List<double>.filled(6, 4));
+    expect(tester.binding.transientCallbackCount, 0);
   });
+
+  testWidgets(
+    'loss of live PCM clears the previous spectrum until it returns',
+    (tester) async {
+      final engine = _ToneEngine();
+      final state = _PlaybackState(engine);
+      addTearDown(state.dispose);
+      await _mount(tester, state);
+      await _frames(tester, 12);
+      expect(_peak(tester), greaterThan(4));
+      engine.hasAnalysisSamples = false;
+      await _frames(tester, 2);
+      expect(_heights(tester), List<double>.filled(6, 4));
+      engine.hasAnalysisSamples = true;
+      await _frames(tester, 12);
+      expect(_peak(tester), greaterThan(4));
+    },
+  );
 
   testWidgets('an idle session rests flat and stops reading the engine', (
     tester,

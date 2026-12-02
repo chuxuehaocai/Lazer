@@ -13,6 +13,8 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    LazerAppleAnalysisPlugin.register(
+      with: flutterViewController.registrar(forPlugin: "LazerAppleAnalysis"))
 
     FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
       FileSelectorPlugin.register(with: controller.registrar(forPlugin: "FileSelectorPlugin"))

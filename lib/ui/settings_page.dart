@@ -62,6 +62,7 @@ import 'web_egress_settings.dart';
 import '../theme/shape_scale.dart';
 import '../theme/lazer_theme.dart';
 import 'settings_search.dart';
+import '../ritsu/settings.dart';
 
 part 'settings_search_surface.dart';
 
@@ -1778,6 +1779,29 @@ class _SettingsOverview extends StatelessWidget {
         ),
       ],
       if (show(_SettingsCategory.account)) ...[
+        const _AppSectionLabel('Ritsu'),
+        AppleGroupedCard(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: [
+              _AppSwitchRow(
+                label: '启用 Ritsu',
+                subtitle: '聊天、附件和按需读取的音乐数据会发送到你配置的模型端点。',
+                value: state.ritsuEnabled,
+                onChanged: state.setRitsuEnabled,
+              ),
+              if (state.ritsuEnabled)
+                _AppSettingRow(
+                  label: 'Ritsu 模型设置',
+                  subtitle: state.ritsuConfig.model,
+                  trailing: SpringOutlinedButton(
+                    onPressed: () => showRitsuSettings(context, state),
+                    child: const TrText('配置'),
+                  ),
+                ),
+            ],
+          ),
+        ),
         const _AppSectionLabel('账户'),
         AppleGroupedCard(
           margin: EdgeInsets.zero,

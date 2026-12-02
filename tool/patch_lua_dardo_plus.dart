@@ -127,6 +127,51 @@ void _patchLuaState(String path) {
     file.writeAsStringSync(source);
   }
 
+  // Expose the suspended frame only to the embedding Dart host. The optional
+  // hook returns a Future exclusively when a debugger actually stops the VM.
+  if (!source.contains('get inspectionStack')) {
+    const stackField = 'LuaStack? _stack = LuaStack();';
+    source = _replaceOnce(source, stackField, '''$stackField
+  LuaStack? get inspectionStack => _stack;
+  Future<void>? Function(String, LuaStack)? inspectionHook;''', path);
+    const fetchSite = '''      while (true) {
+        final instruction = fetch();''';
+    source = _replaceOnce(source, fetchSite, '''      while (true) {
+        final stop = inspectionHook?.call('instruction', newStack);
+        if (stop != null) await stop;
+        final instruction = fetch();''', path);
+    const returnSite = """        if (opcode.name == 'RETURN') break;
+      }
+    } finally {""";
+    source = _replaceOnce(
+      source,
+      returnSite,
+      """        if (opcode.name == 'RETURN') break;
+      }
+      inspectionHook?.call('return', newStack);
+    } catch (_) {
+      inspectionHook?.call('exception', newStack);
+      rethrow;
+    } finally {""",
+      path,
+    );
+  }
+
+  if (!source.contains('inspectionFailure;')) {
+    const hook = 'Future<void>? Function(String, LuaStack)? inspectionHook;';
+    source = _replaceOnce(
+      source,
+      hook,
+      '$hook\n  void Function(Object, LuaStack)? inspectionFailure;',
+      path,
+    );
+    const failure = """    } catch (_) {
+      inspectionHook?.call('exception', newStack);""";
+    source = _replaceOnce(source, failure, """    } catch (error) {
+      inspectionFailure?.call(error, newStack);
+      inspectionHook?.call('exception', newStack);""", path);
+  }
+
   if (!source.contains('instructionResult = c.dartFunc!.call(this);')) {
     const originalSync = '''    int r = c.dartFunc!.call(this);
     _popLuaStack();''';

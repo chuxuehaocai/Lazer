@@ -9,7 +9,9 @@ import '../ui/background.dart';
 import '../state/app_state.dart';
 import '../state/ui_preferences.dart';
 import '../theme/apple_design.dart';
+import '../theme/lazer_theme.dart';
 import 'windows_backdrop.dart';
+import 'triangle_backdrop.dart';
 
 class BrowseBackgroundScope extends InheritedWidget {
   const BrowseBackgroundScope({super.key, this.capture, required super.child});
@@ -150,7 +152,8 @@ class _SharedBrowseBackgroundState extends State<SharedBrowseBackground>
   /// See [BrowseBackgroundScope.capture].
   ui.Image? _captureBackdrop(RenderBox? source) {
     if (!mounted ||
-        widget.state.backgroundMode == AppBackgroundMode.windowsMica) {
+        (widget.state.backgroundMode == AppBackgroundMode.windowsMica &&
+            widget.state.activeTheme.backgroundPlayMode != 'off')) {
       return null;
     }
     final boundary = _backdropKey.currentContext?.findRenderObject();
@@ -181,15 +184,19 @@ class _SharedBrowseBackgroundState extends State<SharedBrowseBackground>
         final state = widget.state;
         final navigation = widget.navigation;
         final apple = AppleSemanticColors.of(context);
-        final painted = state.backgroundMode != AppBackgroundMode.off;
-        final mica = state.backgroundMode == AppBackgroundMode.windowsMica;
+        final skin = LazerThemeTokens.of(context);
+        final flat = skin.backgroundPlayMode == 'off';
+        final painted = !flat && state.backgroundMode != AppBackgroundMode.off;
+        final mica =
+            !flat && state.backgroundMode == AppBackgroundMode.windowsMica;
         final playerMica =
+            !flat &&
             state.playerPresented.value &&
             state.playerBackground == AppBackgroundMode.windowsMica;
         // One canvas for every endpoint: the phone layout no longer paints a
         // second, darker background behind the same shell.
         final canvas =
-            !painted && Theme.of(context).brightness == Brightness.dark
+            !flat && !painted && Theme.of(context).brightness == Brightness.dark
             ? AppleColors.darkCanvas
             : apple.background;
         return Stack(
@@ -203,6 +210,13 @@ class _SharedBrowseBackgroundState extends State<SharedBrowseBackground>
                 fit: StackFit.expand,
                 children: [
                   if (!playerMica && !mica) ColoredBox(color: canvas),
+                  if (flat && skin.triangleBackdropSpeed > 0)
+                    TriangleBackdrop(
+                      color: apple.accent,
+                      speed: skin.triangleBackdropSpeed,
+                      moving: !state.playerPresented.value &&
+                          !state.browseTransitionActive.value && !navigation.moving.value,
+                    ),
                   if (!playerMica && mica)
                     MicaSurface(opacity: state.backgroundOpacity),
                   if (!playerMica && painted && !mica)

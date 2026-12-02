@@ -15,6 +15,7 @@ class LazerLayoutDefinition {
     this.maxContentWidth = 1180,
     this.tvMaxContentWidth = 1560,
     this.tabletBreakpoint = 700,
+    this.showLibraryCounts = false,
   });
 
   final String id;
@@ -25,6 +26,7 @@ class LazerLayoutDefinition {
   final double maxContentWidth;
   final double tvMaxContentWidth;
   final double tabletBreakpoint;
+  final bool showLibraryCounts;
 
   @override
   bool operator ==(Object other) =>
@@ -36,7 +38,8 @@ class LazerLayoutDefinition {
       other.tvInsetFactor == tvInsetFactor &&
       other.maxContentWidth == maxContentWidth &&
       other.tvMaxContentWidth == tvMaxContentWidth &&
-      other.tabletBreakpoint == tabletBreakpoint;
+      other.tabletBreakpoint == tabletBreakpoint &&
+      other.showLibraryCounts == showLibraryCounts;
 
   @override
   int get hashCode => Object.hash(
@@ -48,6 +51,7 @@ class LazerLayoutDefinition {
     maxContentWidth,
     tvMaxContentWidth,
     tabletBreakpoint,
+    showLibraryCounts,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -59,6 +63,7 @@ class LazerLayoutDefinition {
     'maxContentWidth': maxContentWidth,
     'tvMaxContentWidth': tvMaxContentWidth,
     'tabletBreakpoint': tabletBreakpoint,
+    'showLibraryCounts': showLibraryCounts,
   };
 
   factory LazerLayoutDefinition.fromJson(Map<String, Object?> json) {
@@ -85,6 +90,7 @@ class LazerLayoutDefinition {
       maxContentWidth: number('maxContentWidth', 1180, max: 3000),
       tvMaxContentWidth: number('tvMaxContentWidth', 1560, max: 4000),
       tabletBreakpoint: number('tabletBreakpoint', 700, min: 320, max: 1600),
+      showLibraryCounts: json['showLibraryCounts'] == true,
     );
   }
 }

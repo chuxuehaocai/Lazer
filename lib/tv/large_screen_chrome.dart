@@ -28,7 +28,7 @@ import 'large_screen_widgets.dart';
 import '../ui/player_bar.dart';
 
 /// The destinations reachable from the capsule.
-enum LargeScreenTab { home, library, likes, settings }
+enum LargeScreenTab { home, library, likes, ritsu, settings }
 
 extension LargeScreenTabLabels on LargeScreenTab {
   /// Chinese source string, translated through `context.tr` at the render site.
@@ -36,6 +36,7 @@ extension LargeScreenTabLabels on LargeScreenTab {
     LargeScreenTab.home => '现在就听',
     LargeScreenTab.library => '资料库',
     LargeScreenTab.likes => '我喜欢',
+    LargeScreenTab.ritsu => 'Ritsu',
     LargeScreenTab.settings => '设置',
   };
 
@@ -43,6 +44,7 @@ extension LargeScreenTabLabels on LargeScreenTab {
     LargeScreenTab.home => Icons.play_circle_fill_rounded,
     LargeScreenTab.library => Icons.library_music_rounded,
     LargeScreenTab.likes => Icons.favorite_rounded,
+    LargeScreenTab.ritsu => Icons.forum_outlined,
     LargeScreenTab.settings => Icons.settings_rounded,
   };
 }
@@ -63,6 +65,7 @@ class LargeScreenNavBar extends StatelessWidget {
     required this.account,
     this.playing = false,
     this.showLikes = true,
+    this.showRitsu = false,
     this.nowPlaying,
     this.onListenTogether,
   });
@@ -77,6 +80,7 @@ class LargeScreenNavBar extends StatelessWidget {
   final Widget account;
   final bool playing;
   final bool showLikes;
+  final bool showRitsu;
   final Widget? nowPlaying;
   final VoidCallback? onListenTogether;
 
@@ -123,7 +127,7 @@ class LargeScreenNavBar extends StatelessWidget {
                       children: <Widget>[
                         for (final LargeScreenTab tab
                             in LargeScreenTab.values.where(
-                              (tab) => showLikes || tab != LargeScreenTab.likes,
+                              (tab) => (showLikes || tab != LargeScreenTab.likes) && (showRitsu || tab != LargeScreenTab.ritsu),
                             ))
                           _NavChip(
                             key: ValueKey<String>(

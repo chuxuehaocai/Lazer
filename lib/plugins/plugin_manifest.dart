@@ -2,6 +2,8 @@
 // plugin UI through `context.tr`.
 import 'dart:convert';
 
+const wasmConsoleImageName = 'unkernel.wasm.gz';
+
 /// 插件类型。
 ///
 /// 客户端只按这里声明的意图决定它出现在哪里、能做什么：`theme` 插件只允许
@@ -61,6 +63,7 @@ class PluginManifest {
       description = json['description'] as String? ?? '',
       author = json['author'] as String? ?? '',
       entry = json['entry'] as String? ?? 'main.${runtime.name}',
+      consoleImage = json['consoleImage'] as String?,
       apiVersion = (json['apiVersion'] as num?)?.toInt() ?? 0,
       provider = json['provider'] as String? ?? '',
       type = PluginType.parse(json['type'] as String?),
@@ -105,6 +108,8 @@ class PluginManifest {
         name.length > 100 ||
         !RegExp(r'^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$').hasMatch(version) ||
         apiVersion != 1 ||
+        (consoleImage != null && (runtime != PluginRuntimeKind.wasm ||
+            type != PluginType.other || consoleImage != wasmConsoleImageName)) ||
         !safePath(entry) ||
         !entry.endsWith('.${runtime.name}') ||
         dataPermissions.length > dataScopes.length ||
@@ -186,6 +191,7 @@ class PluginManifest {
   ///
   /// 老清单没有这个字段时按 `gateway` 处理，跟引入它之前的行为一致。
   final PluginType type;
+  final String? consoleImage;
   final PluginRuntimeKind runtime;
   final int apiVersion;
   final List<String> capabilities,
@@ -341,6 +347,7 @@ class PluginManifest {
     'author': author,
     'runtime': runtime.name,
     'entry': entry,
+    if (consoleImage != null) 'consoleImage': consoleImage,
     'apiVersion': apiVersion,
     'provider': provider,
     'type': type.id,

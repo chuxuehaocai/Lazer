@@ -180,6 +180,34 @@ void main() {
   );
 
   testWidgets(
+    'welcome and appearance stack on phones and sit side by side on desktop',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final welcome = find.text('Welcome to Lazer');
+      final appearance = find.byType(RadioGroup<ThemeMode>);
+      for (final width in [390.0, 1280.0]) {
+        tester.view.physicalSize = Size(width, 850);
+        await _show(tester, reduceMotion: true);
+        expect(welcome.hitTestable(), findsOneWidget);
+        expect(_finish.hitTestable(), findsOneWidget);
+        if (width < 740) {
+          expect(
+            tester.getRect(welcome).bottom,
+            lessThan(tester.getRect(appearance).top),
+          );
+        } else {
+          expect(
+            tester.getRect(welcome).right,
+            lessThan(tester.getRect(appearance).left),
+          );
+        }
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
     'Done commits the chosen appearance once before completing setup',
     (tester) async {
       final prefs = await SharedPreferences.getInstance();
@@ -199,6 +227,11 @@ void main() {
       await tester.tap(find.text('Dark'));
       await tester.pump();
       expect(changes, isEmpty);
+      expect(
+        Theme.of(tester.element(find.text('Welcome to Lazer'))).brightness,
+        Brightness.dark,
+      );
+      expect(prefs.getString('lazer_theme_mode'), isNull);
       await tester.tap(_finish);
       await tester.tap(_skip);
       expect(changes, [ThemeMode.dark]);

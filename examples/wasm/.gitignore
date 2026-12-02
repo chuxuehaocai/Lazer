@@ -1,2 +1,3 @@
 # This is the ready-to-import fixture, not a disposable build output.
 !/example.wasm.catalog-1.0.0.zip
+!lazer.linux-1.0.0.zip

@@ -1,5 +1,61 @@
 # Lua Plugin 开发说明
 
+## 用 Ritsu 创建和试运行插件
+
+在设置中启用 Ritsu 后，从侧边栏进入聊天。例如，输入「做一个可以按台名搜索的电台 gateway 插件」或「做一个每点一次就加一的插件页面」。Ritsu 可以创建草稿，按文件读取和修改代码，启动预览，再根据调用结果继续修改。每个聊天保存一个插件项目。从历史聊天可以接着开发，也可以新建聊天开发另一个插件。
+
+聊天页右上角的代码按钮打开**插件工作台**。可以手动从音乐平台、主题或交互页面模板开始，编辑源码，点击「试运行 / 热重载」，再用操作名和 JSON 参数调用插件。例如，计数器页面接收 `page_event` 和 `{"page":"counter","id":"tap"}`。开启「Lua 调试控制台」可以直接运行表达式或语句。「查看诊断」显示运行版本、已注册页面、设置、菜单和最近的日志。草稿可以导出为 ZIP，或通过「安装到播放器」交给插件管理器安装。
+
+预览使用独立的 LuaVM。声明了存储权限的插件可以读写临时内存。插件可用 `host.info().developmentPreview` 选择离线测试数据。真实账号、播放器控制和联网权限通过正式安装后的宿主提供。
+
+Ritsu 可以直接调试当前聊天的预览。比如对它说「在计数函数设断点，看实际加了多少，修好后用同一组参数再跑一次」。它可以读取带行号的源码、设置断点、调用入口、步入/步过/步出，按需读取某个栈帧的指定变量，再修改文件并验证结果。每次暂停只返回位置和原因；日志和调用事件按游标分页读取。结束对话回合、重载或切换聊天时会释放调试会话。
+
+### 模块热重载与调试
+
+如果只修改已存在的一个非入口 Lua 模块，工作台会在当前 VM 重新执行模块。入口持有普通导出表的引用时，下一次读取表字段就能看到更新，其他模块的运行状态仍然保留。已经单独保存的函数引用应重新从表中取出。修改入口、清单或多个文件时，工作台会启动新的预览，成功后切换。模块编译或初始化失败时，上一个成功加载的模块仍可调用。初始化代码应尽量只构造导出值，已经发生的日志、注册等副作用不会回滚。
+
+原生和 Web 宿主都在 `host.info().features` 中声明 `lua_dev_modules_v1`。以下接口也可以从插件代码和 Lua 控制台调用。
+
+```lua
+-- 对于包内的 lib/stations.lua
+local stations = require("lib.stations")
+local modules = host.dev.modules()      -- 每项包含 name、loaded、revision
+host.dev.reload("lib.stations")         -- 重新执行当前模块的加载函数
+host.log("info", "lookup", {stack=host.dev.trace()})
+```
+
+`host.dev.reload(name, factory)` 可在当前 VM 临时替换模块加载函数，便于对照测试。要保存修改，请编辑草稿文件。`host.dev.trace()` 返回当前调用栈中的插件文件名和行号。
+
+### 调试正在运行的 Lua 代码
+
+在工作台试运行草稿后，展开「断点与调用栈」。选择源文件，输入可执行语句的行号，添加断点，再执行一次测试调用。暂停时可以查看每一层的文件、行号、函数定义行、程序计数器和局部变量。使用「步入」进入被调用函数，「步过」执行完当前行，「步出」回到调用者，「继续执行」运行到下一个断点。收起调试器会解除断点并恢复执行。等待调试操作的时间不计入当前调用的超时。
+
+开发者控制台支持调试自身的 `console.lua`，也可以用插件 ID 附加到正在运行的 Lua 插件。可用 `/plugins` 查看 ID，`/debug help` 列出指令。下面的例子适用于 Ritsu 的交互计数器模板，把尖括号中的内容替换为工作台显示的插件 ID。
+
+```text
+/debug attach <插件 ID>
+/debug break main.lua:9
+/debug trace calls
+/debug call page_event {"page":"counter","id":"tap"}
+/debug stack
+/debug over
+/debug continue
+/debug events
+/debug detach
+```
+
+插件可从 `host.info().features` 检测 `lua_debug_v1`，通过 `host.debug.capabilities()` 查询能力。观测范围是当前 VM 执行的 Lua 代码。异步宿主调用前后的 Lua 栈会保留，宿主 Dart 函数的内部实现和独立协程不支持单步。
+
+| Lua API | 用途 |
+| --- | --- |
+| `host.debug.stack()`、`host.debug.locals(depth)` | 读取当前 Lua 调用栈或某一层的局部变量。第 1 层是当前函数。表和函数显示类型。 |
+| `host.debug.trace(mode)` | `"calls"` 记录调用、返回和异常展开，`"lines"` 另记行事件，`"off"` 关闭追踪。 |
+| `host.debug.events(after, limit)` | 按序号增量读取记录。最近 256 个事件包含文件、行号、调用深度和 VM 内的微秒时间。 |
+| `host.debug.breakpoint(file,line)`、`host.debug.clear_breakpoint(file,line)` | 添加或移除断点。文件名使用插件包内路径。 |
+| `host.debug.pause()`、`host.debug.status()` | 已附加调试器时，在下一条可调试指令暂停；查询断点、追踪模式及暂停原因。 |
+
+`host.log(level, message, fields)` 的记录包含 Lua 调用位置。异常日志在栈展开前采集文件和行号。局部变量在调试器里按需查看，常见凭据名称会做遮盖。
+
 Lazer 的音乐平台和扩展功能以 ZIP 插件安装。插件包必须把 `manifest.json`、入口 Lua 文件和依赖源码放在 ZIP 根目录：
 
 ```text

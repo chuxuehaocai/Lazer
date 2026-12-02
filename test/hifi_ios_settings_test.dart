@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 
@@ -124,6 +125,7 @@ void main() {
   late HifiController hifi;
   Object? cacheDirectoryFailure;
   final writes = <HifiSettings>[];
+  late Completer<void> firstPersisted;
   const restored = HifiSettings(
     outputToken: 'desktop:dac',
     outputName: 'Desktop DAC',
@@ -151,10 +153,14 @@ void main() {
       }),
     );
     writes.clear();
+    firstPersisted = Completer<void>();
     hifi = HifiController(
       restored,
       engine: engine,
-      persist: (settings) async => writes.add(settings),
+      persist: (settings) async {
+        writes.add(settings);
+        if (!firstPersisted.isCompleted) firstPersisted.complete();
+      },
     );
   });
 
@@ -243,7 +249,7 @@ void main() {
       reason: 'normalization keeps the old direct-output policy off the engine',
     );
     expect(hifi.settings.dspBypassedByDirectOutput, isFalse);
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await firstPersisted.future;
     expect(writes.single.bitPerfect, isFalse);
     expect(writes.single.outputToken, isNull);
     expect(writes.single.dsdOutputMode, HifiDsdOutputMode.convertToPcm);

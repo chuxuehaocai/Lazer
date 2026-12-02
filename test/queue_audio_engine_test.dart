@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:lazer_nextgen/audio/audio_engine.dart';
 import 'package:lazer_nextgen/audio/automix_audio_engine.dart';
+import 'package:lazer_nextgen/audio/playback_pcm.dart';
 
 class _Player implements AudioPlayer {
   final states = StreamController<ProcessingState>.broadcast();
@@ -120,6 +122,32 @@ class _Player implements AudioPlayer {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _PlayerWithPcm extends _Player implements PlaybackPcmReader {
+  final requests = <Completer<PlaybackPcmWindow?>>[];
+
+  @override
+  double volume = 1;
+
+  @override
+  Future<void> setVolume(double value) async => volume = value;
+
+  @override
+  Future<PlaybackPcmWindow?> readAnalysisWindow() {
+    final request = Completer<PlaybackPcmWindow?>();
+    requests.add(request);
+    return request.future;
+  }
+
+  void publish(List<double> values, {double rate = 48000}) {
+    requests.last.complete(
+      PlaybackPcmWindow(
+        samples: Float32List.fromList(values),
+        sampleRate: rate,
+      ),
+    );
+  }
 }
 
 void main() {
@@ -337,6 +365,82 @@ void main() {
       }
     },
   );
+
+  testWidgets('AutoMix reads the audible decoder at its actual gain', (
+    tester,
+  ) async {
+    final players = [_PlayerWithPcm(), _PlayerWithPcm()];
+    final factory = players.iterator;
+    final engine = AutoMixAudioEngine(
+      playerFactory: () {
+        factory.moveNext();
+        return factory.current;
+      },
+    );
+    final out = Float32List(2);
+    try {
+      final id = await engine.setQueue(['a']);
+      await engine.appendToQueue(id, 'b');
+      expect(engine.hasAnalysisSamples, isFalse);
+      await engine.play();
+      expect(players.first.requests, isEmpty);
+      expect(engine.hasAnalysisSamples, isFalse);
+      expect(engine.analysisSampleRate, 0);
+      expect(players.first.requests, hasLength(1));
+      expect(players.last.requests, isEmpty);
+      players.first.publish([.75, .5, -.25], rate: 44100);
+      await tester.pump();
+      await engine.setVolume(.5);
+      expect(engine.analysisSampleRate, 44100);
+      expect(engine.readAnalysisSamples(out), 2);
+      expect(out, [.25, -.125]);
+
+      players.first.position = const Duration(seconds: 19);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(engine.mixPresented, isTrue);
+      expect(engine.hasAnalysisSamples, isFalse);
+      expect(players.last.requests, hasLength(1));
+      players.last.publish([.5, -.5]);
+      await tester.pump();
+      expect(engine.analysisSampleRate, 48000);
+      expect(engine.readAnalysisSamples(out), 2);
+      expect(out.first, .5 * players.last.volume);
+      await engine.pause();
+      expect(engine.readAnalysisSamples(out), 0);
+    } finally {
+      engine.dispose();
+      await tester.pump();
+    }
+  });
+
+  testWidgets('AutoMix drops a PCM response from before a seek', (
+    tester,
+  ) async {
+    final player = _PlayerWithPcm();
+    var created = 0;
+    final engine = AutoMixAudioEngine(
+      playerFactory: () => created++ == 0 ? player : _Player(),
+    );
+    final out = Float32List(2);
+    try {
+      await engine.setUrl('a');
+      await engine.play();
+      expect(engine.hasAnalysisSamples, isFalse);
+      await engine.seek(const Duration(seconds: 12));
+      player.publish([.5, -.5]);
+      await tester.pump();
+      expect(engine.readAnalysisSamples(out), 0);
+      expect(player.requests, hasLength(2));
+      player.publish([0, 0]);
+      await tester.pump();
+      expect(engine.hasAnalysisSamples, isTrue);
+      expect(engine.readAnalysisSamples(out), 2);
+      expect(out, [0, 0]);
+    } finally {
+      engine.dispose();
+      await tester.pump();
+    }
+  });
 
   testWidgets('AutoMix replaces only its silent decoder', (tester) async {
     final players = [_Player(), _Player()];

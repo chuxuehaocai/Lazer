@@ -290,7 +290,7 @@ void main() {
   }
 
   testWidgets(
-    'recent songs keep the artwork and full title column beside the wave',
+    'recent songs highlight the title while keeping the cover clear',
     (tester) async {
       final state = _Playback()..change(1);
       addTearDown(state.dispose);
@@ -306,13 +306,21 @@ void main() {
           ),
         );
         final card = find.byKey(const ValueKey('recent-track:two'));
-        _expectLeading(tester, card, _second);
         final cover = find.descendant(
           of: card,
           matching: find.byType(AppCover),
         );
-        expect(_wavesIn(cover), findsOneWidget);
-        expect(find.byType(AppleLikeWaves), findsOneWidget);
+        final title = find.descendant(
+          of: card,
+          matching: find.text(_second.title),
+        );
+        expect(cover, findsOneWidget);
+        expect(
+          tester.getRect(cover).right,
+          lessThan(tester.getRect(title).left),
+        );
+        expect(tester.widget<AppArtistTrackCard>(card).current, isTrue);
+        expect(find.byType(AppleLikeWaves), findsNothing);
       }
     },
   );
@@ -352,6 +360,13 @@ void main() {
       await tester.pump();
       final rows = find.byType(tv ? LargeScreenTrackRow : ListTile);
       final waves = find.byType(AppleLikeWaves);
+      bool isCurrent(int index) {
+        final row = rows.at(index);
+        if (tv) return tester.widget<LargeScreenTrackRow>(row).current;
+        final accent = AppleSemanticColors.of(tester.element(row)).accent;
+        return tester.widget<ListTile>(row).titleTextStyle?.color == accent;
+      }
+
       expect(rows, findsNWidgets(4));
       await tester.tap(rows.first);
       await tester.pump();
@@ -363,20 +378,20 @@ void main() {
         await tester.pump();
         expect(state.queue, orderedEquals(_tracks));
         expect(state.queueIndex, slot);
-        expect(waves, findsOneWidget);
-        _expectLeading(tester, rows.at(row), _first);
+        expect(waves, findsNothing);
+        expect(isCurrent(row), isTrue);
+        expect(isCurrent(row == 1 ? 3 : 1), isFalse);
         final cover = find.descendant(
           of: rows.at(row),
           matching: find.byType(tv ? LargeScreenArtwork : AppCover),
         );
-        expect(_wavesIn(cover), findsOneWidget);
         final rank = find.descendant(
           of: rows.at(row),
           matching: find.text('${12 + slot}'),
         );
         expect(
           tester.getRect(rank).right,
-          lessThan(tester.getRect(waves).left),
+          lessThanOrEqualTo(tester.getRect(cover).left),
         );
       }
       expect(
@@ -387,8 +402,9 @@ void main() {
       );
       state.playQueue(_otherQueue, startIndex: 2);
       await tester.pump();
-      _expectLeading(tester, rows.at(1), _first);
-      expect(waves, findsOneWidget);
+      expect(isCurrent(1), isTrue);
+      expect(isCurrent(3), isFalse);
+      expect(waves, findsNothing);
       expect(tester.takeException(), isNull);
     });
   }

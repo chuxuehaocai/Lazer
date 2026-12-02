@@ -39,6 +39,9 @@ import '../storage/desktop_preferences.dart';
 import '../l10n/app_language.dart';
 import '../l10n/app_localizations.dart';
 import '../data/models.dart';
+import '../ritsu/controller.dart';
+import '../ritsu/model.dart';
+import '../ritsu/credential.dart';
 import '../data/track_transition.dart';
 import '../gateway/gateway.dart';
 import '../lyrics/imported_lyrics_store.dart';
@@ -1002,6 +1005,42 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   String get activeConnectionKey =>
       GatewayRegistry.keyOf(catalog.activeGateway);
   String get activeContentKey => catalog.activeGateway.cacheNamespace;
+
+  bool ritsuEnabled = false;
+  RitsuConfig ritsuConfig = const RitsuConfig();
+  RitsuController? _ritsu;
+
+  RitsuController get ritsu {
+    if (!ritsuEnabled) throw StateError('Ritsu disabled');
+    if (_ritsu?.scope != activeContentKey) _closeRitsu();
+    return _ritsu ??= RitsuController(this);
+  }
+
+  void _closeRitsu() {
+    _ritsu?.dispose();
+    _ritsu = null;
+  }
+
+  Future<void> setRitsuEnabled(bool enabled) async {
+    ritsuEnabled = enabled;
+    if (!enabled) _closeRitsu();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('ritsu.enabled', enabled);
+  }
+
+  Future<void> configureRitsu(RitsuConfig config, String key) async {
+    if (!config.ready) throw const RitsuFailure('请先配置模型端点和模型名称。');
+    await saveRitsuKey(config.credentialId, key);
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString('ritsu.config', jsonEncode(config.toJson()))) {
+      throw const RitsuFailure('模型配置保存失败。');
+    }
+    ritsuConfig = config;
+    _closeRitsu();
+    notifyListeners();
+  }
+
   List<MusicGateway> get availableMusicPlatforms => musicConnections;
   Set<String> get musicAuthenticationMethods {
     final active = catalog.activeGateway;
@@ -1031,6 +1070,10 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   String audioQualityDetail(AudioQuality value) => value.detail;
   String audioQualityBitrate(AudioQuality value) => value.bitrateLabel;
   List<MusicGateway> get musicConnections => catalog.connections.connections;
+
+  Map<String, String> get musicProviderNames => {
+    for (final source in musicConnections) source.provider.id: source.provider.name,
+  };
 
   /// Signed-in accounts are independent from the selected catalogue source.
   Map<String, SessionUser> get musicAccounts => _musicPlatforms.accounts;
@@ -3140,6 +3183,8 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     final initialPlayModeRevision = _playModeRevision;
     try {
       final prefs = await SharedPreferences.getInstance();
+      ritsuEnabled = prefs.getBool('ritsu.enabled') ?? false;
+      ritsuConfig = RitsuConfig.restore(prefs.getString('ritsu.config'));
       await restoreStartupAppearance(prefs);
       if (_playModeRevision == initialPlayModeRevision) {
         final mode = prefs.getString(_playModeKey);
@@ -7599,6 +7644,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
 
   @override
   void dispose() {
+    _closeRitsu();
     _sleepTimer?.cancel();
     _playbackSnapshotTimer?.cancel();
     _playFlushTimer?.cancel();

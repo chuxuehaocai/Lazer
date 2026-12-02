@@ -2,12 +2,14 @@ import '../utils/media_requests.dart';
 import 'audio_operation_queue.dart';
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 
 import 'audio_engine.dart';
 import 'playback_http.dart';
+import 'playback_pcm.dart';
 
 /// The portable transition plan used when the full offline AutoMix renderer is
 /// unavailable.  The Python project uses beat grids and stem analysis to find
@@ -49,6 +51,7 @@ class AutoMixTransitionPlanner {
 /// Two independently prepared decoders keep the next track playing while the
 /// current track fades. The queue advances only after the overlap finishes.
 class AutoMixAudioEngine
+    with AnalysisSampleSource
     implements
         AudioEngine,
         AutoMixConfigurableAudioEngine,
@@ -66,6 +69,7 @@ class AutoMixAudioEngine
     bool enabled = true,
     AutoMixTransitionPlanner planner = const AutoMixTransitionPlanner(),
     AudioPlayer Function()? playerFactory,
+    this._outputSamples,
     this.fallbackNotice,
     this.openTimeout = const Duration(seconds: 30),
   }) {
@@ -118,6 +122,17 @@ class AutoMixAudioEngine
   late AudioPlayer _secondary;
   late AudioPlayer _active;
   AudioPlayer? _incoming;
+  final PlaybackOutputSamples? _outputSamples;
+  static const _pcmPollMicros = 32000;
+  static const _pcmMaxAgeMicros = 160000;
+  final _analysisClock = Stopwatch()..start();
+  PlaybackPcmReader? _pcmReader;
+  PlaybackPcmWindow? _pcmWindow;
+  int _pcmRevision = 0;
+  int _lastPcmRequest = -_pcmPollMicros;
+  int _lastPcmArrival = 0;
+  bool _pcmPending = false;
+  bool _analysisSeeking = false;
   final List<StreamSubscription<Object?>> _subscriptions =
       <StreamSubscription<Object?>>[];
   Timer? _clock;
@@ -319,6 +334,115 @@ class AutoMixAudioEngine
   AudioPlayer get _presentedPlayer =>
       _presentedIncoming && _incoming != null ? _incoming! : _active;
 
+  AudioPlayer? get _playingDecoder {
+    if (_disposed || !_sourceLoaded || !_playing || _analysisSeeking) {
+      return null;
+    }
+    final player = _presentedPlayer;
+    return player.playing && player.processingState == ProcessingState.ready
+        ? player
+        : null;
+  }
+
+  @override
+  bool get hasAnalysisSamples {
+    final player = _playingDecoder;
+    if (player == null) return false;
+    if (_outputSamples case final output?) return output.hasAnalysisSamples;
+    if (player is AnalysisSampleSource) {
+      return (player as AnalysisSampleSource).hasAnalysisSamples;
+    }
+    return _latestDecoderPcm(player) != null;
+  }
+
+  @override
+  double get analysisSampleRate {
+    final player = _playingDecoder;
+    if (player == null) return 0;
+    if (_outputSamples case final output?) return output.analysisSampleRate;
+    if (player is AnalysisSampleSource) {
+      return (player as AnalysisSampleSource).analysisSampleRate;
+    }
+    return _latestDecoderPcm(player)?.sampleRate ?? 0;
+  }
+
+  @override
+  int readAnalysisSamples(Float32List out) {
+    final player = _playingDecoder;
+    if (player == null) return 0;
+    if (_outputSamples case final output?) {
+      return output.readAnalysisSamples(out);
+    }
+
+    final int count;
+    if (player is AnalysisSampleSource) {
+      count = (player as AnalysisSampleSource).readAnalysisSamples(out);
+    } else {
+      final window = _latestDecoderPcm(player);
+      if (window == null) return 0;
+      count = math.min(out.length, window.samples.length);
+      out.setRange(0, count, window.samples, window.samples.length - count);
+    }
+    if (count > 0) {
+      // A decoder tap sits before its output volume. Desktop output is already
+      // mixed and scaled, so it returns above without applying another gain.
+      final gain = player.volume;
+      for (var i = 0; i < count; i++) {
+        out[i] *= gain;
+      }
+    }
+    return count;
+  }
+
+  PlaybackPcmWindow? _latestDecoderPcm(AudioPlayer player) {
+    if (player is! PlaybackPcmReader) return null;
+    final reader = player as PlaybackPcmReader;
+    final now = _analysisClock.elapsedMicroseconds;
+    if (!identical(reader, _pcmReader)) {
+      _clearDecoderPcm();
+      _pcmReader = reader;
+    }
+    // Read only when a visible consumer asks. Keep one bounded request in
+    // flight, and expire old data even if the platform stops answering.
+    if (!_pcmPending && now - _lastPcmRequest >= _pcmPollMicros) {
+      _lastPcmRequest = now;
+      _pcmPending = true;
+      unawaited(_refreshDecoderPcm(reader, _pcmRevision));
+    }
+    return now - _lastPcmArrival <= _pcmMaxAgeMicros ? _pcmWindow : null;
+  }
+
+  Future<void> _refreshDecoderPcm(
+    PlaybackPcmReader reader,
+    int revision,
+  ) async {
+    PlaybackPcmWindow? window;
+    try {
+      window = await reader.readAnalysisWindow().timeout(
+        const Duration(milliseconds: 300),
+      );
+    } on Exception {
+      // The playback route is still usable if its analysis tap is missing.
+    } finally {
+      _pcmPending = false;
+    }
+    if (revision != _pcmRevision || !identical(reader, _playingDecoder)) return;
+    _pcmWindow = window;
+    _lastPcmArrival = _analysisClock.elapsedMicroseconds;
+  }
+
+  void _clearDecoderPcm() {
+    _pcmRevision++;
+    _pcmReader = null;
+    _pcmWindow = null;
+    _lastPcmRequest = -_pcmPollMicros;
+  }
+
+  void _resetAnalysis() {
+    _clearDecoderPcm();
+    _outputSamples?.reset();
+  }
+
   @override
   Duration get position => _presentedPlayer.position;
   @override
@@ -372,6 +496,7 @@ class AutoMixAudioEngine
     final int id = ++_queueId;
     _sourceLoaded = false;
     _playing = false;
+    _resetAnalysis();
     _updateClock();
     return _serialize(
       () async {
@@ -584,6 +709,7 @@ class AutoMixAudioEngine
   Future<void> pause() async {
     ++_playGeneration;
     _playing = false;
+    _resetAnalysis();
     _updateClock();
     await Future.wait(<Future<void>>[
       _pauseQuietly(_primary),
@@ -615,8 +741,15 @@ class AutoMixAudioEngine
     return _serialize(
       () async {
         if (_disposed || generation != _generation) return;
-        await _resetOverlap();
-        await _active.seek(value);
+        _analysisSeeking = true;
+        _resetAnalysis();
+        try {
+          await _resetOverlap();
+          await _active.seek(value);
+        } finally {
+          _resetAnalysis();
+          _analysisSeeking = false;
+        }
         if (_disposed || generation != _generation) return;
         // Completion keeps the decoder/source prepared for repeat-one. A seek
         // revives that source; stop clears its URL and must stay stopped.
@@ -689,6 +822,7 @@ class AutoMixAudioEngine
     _incoming = null;
     _activeUrl = null;
     _queueUrls = <String>[];
+    _resetAnalysis();
     _updateClock();
     return _serialize(
       () async {
@@ -893,6 +1027,8 @@ class AutoMixAudioEngine
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _clearDecoderPcm();
+    _outputSamples?.dispose();
     _operationQueue.cancelPending();
     ++_generation;
     ++_playGeneration;

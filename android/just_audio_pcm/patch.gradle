@@ -1,0 +1,91 @@
+// Compile the resolved just_audio sources with the smallest Android-only hook.
+// The Pub package remains untouched and a changed upstream anchor fails the build.
+@CacheableTask
+abstract class GenerateJustAudioPcmSources extends DefaultTask {
+    @InputDirectory
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract DirectoryProperty getUpstreamDirectory()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    @javax.inject.Inject
+    abstract FileSystemOperations getFileSystemOperations()
+
+    @TaskAction
+    void generate() {
+        String playerPath = 'com/ryanheise/just_audio/AudioPlayer.java'
+        String registryPath = 'com/ryanheise/just_audio/MainMethodCallHandler.java'
+        File upstream = upstreamDirectory.get().asFile
+        String player = new File(upstream, playerPath).getText('UTF-8').replace('\r\n', '\n')
+        String registry = new File(upstream, registryPath).getText('UTF-8').replace('\r\n', '\n')
+
+        player = replaceOnce(playerPath, player, '    private ExoPlayer player;', '''\
+    private final PlaybackPcmCapture playbackPcmCapture;
+    private ExoPlayer player;''')
+        player = replaceOnce(playerPath, player, '''\
+        Boolean offloadSchedulingEnabled
+    ) {
+        this.context = applicationContext;''', '''\
+        Boolean offloadSchedulingEnabled,
+        boolean capturePlaybackPcm
+    ) {
+        this.context = applicationContext;
+        playbackPcmCapture = capturePlaybackPcm ? new PlaybackPcmCapture(applicationContext) : null;''')
+        player = replaceOnce(playerPath, player, '''\
+    public void onMethodCall(final MethodCall call, final Result result) {
+        ensurePlayerInitialized();''', '''\
+    public void onMethodCall(final MethodCall call, final Result result) {
+        if ("readAnalysisWindow".equals(call.method)) {
+            result.success(playbackPcmCapture != null && player != null && player.isPlaying()
+                    && processingState == ProcessingState.ready && seekResult == null
+                    ? playbackPcmCapture.readWindow() : null);
+            return;
+        }
+        ensurePlayerInitialized();''')
+        player = replaceOnce(playerPath, player, '            ExoPlayer.Builder builder = new ExoPlayer.Builder(context);', '''\
+            ExoPlayer.Builder builder = playbackPcmCapture == null
+                    ? new ExoPlayer.Builder(context)
+                    : new ExoPlayer.Builder(context, playbackPcmCapture);''')
+        player = replaceOnce(playerPath, player, '''\
+    public void dispose() {
+        if (processingState == ProcessingState.loading) {''', '''\
+    public void dispose() {
+        if (playbackPcmCapture != null) {
+            methodChannel.setMethodCallHandler(null);
+        }
+        if (processingState == ProcessingState.loading) {''')
+        registry = replaceOnce(registryPath, registry,
+            '                    call.argument("androidOffloadSchedulingEnabled")', '''\
+                    call.argument("androidOffloadSchedulingEnabled"),
+                    Boolean.TRUE.equals(call.argument("lazerPlaybackPcm"))''')
+
+        File output = outputDirectory.get().asFile
+        fileSystemOperations.sync {
+            from upstream
+            into output
+        }
+        new File(output, playerPath).setText(player, 'UTF-8')
+        new File(output, registryPath).setText(registry, 'UTF-8')
+    }
+
+    private static String replaceOnce(String path, String source, String anchor, String replacement) {
+        int index = source.indexOf(anchor)
+        if (index < 0 || index != source.lastIndexOf(anchor)) {
+            throw new GradleException("Cannot attach the playback PCM tap to ${path}: " +
+                "expected exactly one just_audio anchor: ${anchor.trim()}")
+        }
+        return source.replace(anchor, replacement)
+    }
+}
+
+pluginManager.withPlugin('com.android.library') {
+    def generate = tasks.register('generateLazerJustAudioPcmSources', GenerateJustAudioPcmSources) {
+        upstreamDirectory.set(layout.projectDirectory.dir('src/main/java'))
+        outputDirectory.set(layout.buildDirectory.dir('generated/lazerJustAudioPcm'))
+    }
+    android.sourceSets.main.java.setSrcDirs([rootProject.file('just_audio_pcm/src/main/java')])
+    androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+        variant.sources.java.addGeneratedSourceDirectory(generate) { it.outputDirectory }
+    }
+}

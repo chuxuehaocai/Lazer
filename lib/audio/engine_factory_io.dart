@@ -12,8 +12,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 
+import 'android_playback_analysis.dart';
+import 'apple/apple_analysis_player.dart';
 import 'audio_engine.dart';
 import 'automix_audio_engine.dart';
+import 'desktop_output_samples.dart';
 import 'native/audio_path_log.dart';
 import 'native/engine_selection.dart';
 import 'native/lazer_audio_engine.dart';
@@ -169,9 +172,19 @@ Future<AudioEngineSelection> createAudioEngine({
   JustAudioMediaKit.prefetchPlaylist = true;
   // Keep both decoders available so the setting also works when enabled during
   // playback; this remains the system backend, independent of engine choice.
+  final host = defaultTargetPlatform;
   final AudioEngine platform = AutoMixAudioEngine(
     enabled: autoMixEnabled,
     fallbackNotice: decision.notice,
+    playerFactory: switch (host) {
+      TargetPlatform.android => AndroidAnalysisPlayer.new,
+      TargetPlatform.iOS || TargetPlatform.macOS => AppleAnalysisPlayer.new,
+      _ => null,
+    },
+    outputSamples: switch (host) {
+      TargetPlatform.windows || TargetPlatform.linux => DesktopOutputSamples(),
+      _ => null,
+    },
   );
   return AudioEngineSelection(
     engine: platform,

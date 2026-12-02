@@ -116,6 +116,7 @@ end }
       PluginManifest.fromJson(<String, dynamic>{
         ...source.toJson(),
         'runtime': 'lua',
+        'consoleImage': null,
         'entry': _entry,
         'type': 'other',
         'provider': '',

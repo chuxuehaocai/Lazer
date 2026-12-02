@@ -3,10 +3,10 @@ import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/physics.dart';
 
 import '../animation/apple_spring.dart';
 import '../animation/motion_snapshot.dart';
+import '../theme/lazer_theme.dart';
 import 'cover_transition.dart';
 import 'shared_browse_background.dart';
 
@@ -54,7 +54,7 @@ class _RetainedPage {
   double from = 1;
   double to = 1;
   double epoch = 0;
-  SpringSimulation? spring;
+  Simulation? spring;
   FocusNode? lastFocus;
   Widget? parkedView;
   bool get transitioning => spring != null;
@@ -186,11 +186,11 @@ class _RetainedContentSwitcherState extends State<RetainedContentSwitcher>
   }
 
   /// Settles a switch even if its spring never reports completion.
-  void _armSettleWatchdog() {
+  void _armSettleWatchdog(Duration duration) {
     _settleWatchdog?.cancel();
     if (widget.duration <= Duration.zero) return;
     _settleWatchdog = Timer(
-      widget.duration * 4 + const Duration(milliseconds: 250),
+      duration * 4 + const Duration(milliseconds: 250),
       () {
         if (!mounted) return;
         _settleWatchdog = null;
@@ -201,6 +201,16 @@ class _RetainedContentSwitcherState extends State<RetainedContentSwitcher>
         _report(false);
       },
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_reportedMoving && MediaQuery.disableAnimationsOf(context)) {
+      _transitionGeneration++;
+      _motion.stop();
+      _status(AnimationStatus.completed);
+    }
   }
 
   @override
@@ -302,6 +312,7 @@ class _RetainedContentSwitcherState extends State<RetainedContentSwitcher>
       _report(false);
     } else {
       final response = AppleSpring(duration: widget.duration);
+      final fade = LazerThemeTokens.of(context).motion[SkinMotionRole.pageFade];
       final epoch = _motion.value;
       for (final entry in _pages.values) {
         final velocity = velocities[entry] ?? 0;
@@ -309,7 +320,9 @@ class _RetainedContentSwitcherState extends State<RetainedContentSwitcher>
         entry.spring =
             (entry.to - entry.from).abs() < .0001 && velocity.abs() < .001
             ? null
-            : response.simulation(entry.from, entry.to, velocity: velocity);
+            : fade == null
+            ? response.simulation(entry.from, entry.to, velocity: velocity)
+            : SkinMotionSimulation(entry.from, entry.to, fade);
       }
       final clock = _PageSpringClock(epoch, [
         for (final entry in _pages.values)
@@ -324,7 +337,9 @@ class _RetainedContentSwitcherState extends State<RetainedContentSwitcher>
         }
       });
       _report(true);
-      _armSettleWatchdog();
+      _armSettleWatchdog(
+        fade == null ? widget.duration : MotionTiming.scale(fade.duration),
+      );
     }
   }
 
@@ -454,9 +469,11 @@ class _RetainedContentSwitcherState extends State<RetainedContentSwitcher>
                                   ((1 - backProgress) / .25).clamp(0.0, 1.0),
                                 )
                               : kAlwaysCompleteAnimation
+                        : entry.spring is SkinMotionSimulation
+                        ? animation
                         : animation.drive(_ClampedPageOpacity()),
                     child: SlideTransition(
-                      position: preview
+                      position: preview || entry.spring is SkinMotionSimulation
                           ? const AlwaysStoppedAnimation(Offset.zero)
                           : animation.drive(
                               Tween<Offset>(
@@ -539,7 +556,7 @@ class _RetainedContentSwitcherState extends State<RetainedContentSwitcher>
 class _PageSpringClock extends Simulation {
   _PageSpringClock(this.epoch, this.springs);
   final double epoch;
-  final List<SpringSimulation> springs;
+  final List<Simulation> springs;
   @override
   double x(double time) => epoch + time;
   @override

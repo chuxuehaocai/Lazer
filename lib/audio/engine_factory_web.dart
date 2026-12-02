@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'audio_engine.dart';
 import 'automix_audio_engine.dart';
 import 'native/engine_selection.dart';
+import 'web_playback_analysis.dart';
 
 /// The browser has no native FFI session.
 bool isNativeAudioEngine(AudioEngine engine) => false;
@@ -40,7 +41,7 @@ Future<AudioEngineSelection> createAudioEngine({
 }) async {
   final AudioEngine platform = AutoMixAudioEngine(
     enabled: autoMixEnabled,
-    fallbackNotice: null,
+    playerFactory: WebAnalysisPlayer.new,
   );
   return AudioEngineSelection(
     engine: platform,

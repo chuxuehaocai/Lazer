@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../plugins/lua_console_evaluator.dart';
+import '../plugins/lua_debug_commands.dart';
 import '../plugins/lua_plugin_runtime.dart';
 import '../plugins/plugin_data_access.dart';
 import '../plugins/plugin_manifest.dart';
@@ -26,6 +27,8 @@ class DeveloperConsole extends ChangeNotifier {
   List<ConsoleEntry> get entries => List.unmodifiable(_entries);
   List<String> get history => List.unmodifiable(_history);
   LuaPluginRuntime? _runtime;
+  LuaPluginRuntime? _debugTarget;
+  bool get debugging => _debugTarget != null;
   bool busy = false;
   bool _disposed = false;
   int _generation = 0;
@@ -40,6 +43,7 @@ class DeveloperConsole extends ChangeNotifier {
 /logs [text] — 查看最近日志，可按文本筛选
 /clear — 清空控制台
 /reset — 重置 Lua 会话
+/debug help — Lua VM debugger
 Lua: 1 + 2 · pages.list() · pages.page_push(pages.oobe) · x = 42 · return x''';
 
   void _append(String text, {bool input = false, bool error = false}) {
@@ -60,8 +64,13 @@ Lua: 1 + 2 · pages.list() · pages.page_push(pages.oobe) · x = 42 · return x'
   }
 
   Future<void> execute(String input) async {
-    if (_disposed || !state.developerConsoleEnabled || busy) return;
+    if (_disposed || !state.developerConsoleEnabled) return;
     final source = input.trim();
+    if (source == '/debug' || source.startsWith('/debug ')) {
+      await _debug(source.substring(6).trim());
+      return;
+    }
+    if (busy) return;
     if (source.isEmpty) return;
     if (source.length > 16 * 1024) {
       _append('Lua 输入不能超过 16 KiB。', error: true);
@@ -115,6 +124,82 @@ Lua: 1 + 2 · pages.list() · pages.page_push(pages.oobe) · x = 42 · return x'
     }
   }
 
+  void _onDebugPause() {
+    final stop = _debugTarget?.debugPause.value;
+    if (stop == null) return;
+    _append(
+      '${stop['reason']} · ${stop['file']}:${stop['line']} (depth ${stop['depth']})',
+    );
+    AppLog.shared.event('lua.debug', 'paused', {
+      'plugin': _debugTarget!.manifest.id,
+      'file': stop['file'],
+      'line': stop['line'],
+      'reason': stop['reason'],
+    });
+  }
+
+  void _detach() {
+    final runtime = _debugTarget;
+    _debugTarget = null;
+    runtime?.debugPause.removeListener(_onDebugPause);
+    if (runtime != null && runtime.acceptsCalls) {
+      unawaited(
+        runtime
+            .debugControl('detach')
+            .then<void>((_) {}, onError: (Object _) {}),
+      );
+    }
+  }
+
+  Future<void> _debug(String command) async {
+    final generation = _generation;
+    final attach = command == 'attach' || command.startsWith('attach ');
+    final invoke = command.startsWith('call ');
+    if (busy && (invoke || attach)) return;
+    if (command.isEmpty || command == 'help') {
+      _append(luaDebugHelp);
+      return;
+    }
+    _append('/debug $command', input: true);
+    try {
+      if (attach) {
+        final id = command.substring(6).trim();
+        final target = id.isEmpty
+            ? (_runtime ??= _newRuntime())
+            : state.pluginManager.plugins
+                  .where((p) => p.enabled && p.manifest.id == id)
+                  .firstOrNull
+                  ?.runtime;
+        if (target is! LuaPluginRuntime) {
+          throw StateError('Lua VM unavailable: $id');
+        }
+        if (!identical(_debugTarget, target)) {
+          _detach();
+          _debugTarget = target;
+          target.debugPause.addListener(_onDebugPause);
+        }
+        command = 'attach';
+      }
+      final target = _debugTarget;
+      if (target == null || !target.acceptsCalls) {
+        throw StateError('Use /debug attach [plugin-id]');
+      }
+      if (invoke) busy = true;
+      final data = await luaDebugCommand(target, command);
+      if (generation != _generation || _disposed) return;
+      if (command == 'detach') {
+        target.debugPause.removeListener(_onDebugPause);
+        _debugTarget = null;
+      }
+      _append(const JsonEncoder.withIndent('  ').convert(data));
+    } catch (e) {
+      if (generation == _generation) _append('$e', error: true);
+    } finally {
+      if (invoke && generation == _generation) busy = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   LuaPluginRuntime _newRuntime() {
     final manifest = PluginManifest.fromJson({
       'id': 'lazer.console',
@@ -153,7 +238,10 @@ return {call = function() end}
             state.pluginManager.onPlayerControl?.call(request),
       ),
       onLog: (record) {
-        if (active()) AppLog.shared.event('lua.console', 'log', record);
+        if (active()) {
+          AppLog.shared.event('lua.console', 'log', record);
+          _append(jsonEncode(record));
+        }
       },
       timeout: const Duration(seconds: 3),
       instructionLimit: state.luaVmInstructionLimit,
@@ -241,6 +329,7 @@ return {call = function() end}
         _entries.clear();
         return '';
       case '/reset':
+        _detach();
         _runtime?.close();
         _runtime = null;
         return 'Lua 会话已重置。';
@@ -253,6 +342,7 @@ return {call = function() end}
   /// Invalidates pending output and releases the VM immediately on disable.
   void disable() {
     _generation++;
+    _detach();
     _runtime?.close();
     _runtime = null;
     busy = false;

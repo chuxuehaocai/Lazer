@@ -266,6 +266,7 @@ class _AppPlayerBarState extends State<AppPlayerBar>
                     ),
                   ),
                   _CompactIcon(
+                      primary: true,
                     icon: state.playing
                         ? Icons.pause_rounded
                         : Icons.play_arrow_rounded,
@@ -610,6 +611,7 @@ class _CompactIcon extends StatelessWidget {
     required this.tooltip,
     this.onPressed,
     this.selected = false,
+    this.primary = false,
     this.iconSize = 20,
     this.size = 34,
     this.focusNode,
@@ -619,6 +621,7 @@ class _CompactIcon extends StatelessWidget {
   final String tooltip;
   final VoidCallback? onPressed;
   final bool selected;
+  final bool primary;
   final double iconSize;
   final double size;
   final FocusNode? focusNode;
@@ -626,18 +629,30 @@ class _CompactIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
+    final fill = primary
+        ? LazerThemeTokens.of(context).actionFillFor(scheme.brightness)
+        : null;
+    final extent = fill == null ? size : 48.0;
     return SizedBox.square(
-      dimension: size,
+      dimension: extent,
       child: IconButton(
         focusNode: focusNode,
         padding: EdgeInsets.zero,
-        constraints: BoxConstraints.tightFor(width: size, height: size),
+        constraints: BoxConstraints.tightFor(width: extent, height: extent),
         iconSize: iconSize,
         visualDensity: VisualDensity.compact,
         tooltip: context.tr(tooltip),
         onPressed: feedbackAction(context, onPressed),
         style: IconButton.styleFrom(
-          foregroundColor: selected ? scheme.primary : scheme.onSurfaceVariant,
+          backgroundColor: fill,
+          disabledBackgroundColor: fill == null
+              ? null
+              : scheme.surfaceContainerHighest,
+          foregroundColor: fill != null
+              ? contrastingLabel(fill)
+              : selected
+              ? scheme.primary
+              : scheme.onSurfaceVariant,
           disabledForegroundColor: scheme.onSurfaceVariant.withValues(
             alpha: 0.4,
           ),
@@ -657,18 +672,22 @@ class _PlayButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
+    final fill = LazerThemeTokens.of(context).actionFillFor(scheme.brightness);
+    final extent = fill == null ? 42.0 : 48.0;
     return SizedBox.square(
-      dimension: 42,
+      dimension: extent,
       child: IconButton(
         padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 42, height: 42),
+        constraints: BoxConstraints.tightFor(width: extent, height: extent),
         iconSize: 21,
         visualDensity: VisualDensity.compact,
         tooltip: context.tr(state.playing ? '暂停' : '播放'),
         onPressed: state.current == null ? null : state.togglePlay,
         style: IconButton.styleFrom(
-          backgroundColor: scheme.primary,
-          foregroundColor: scheme.onPrimary,
+          backgroundColor: fill ?? scheme.primary,
+          foregroundColor: fill == null
+              ? scheme.onPrimary
+              : contrastingLabel(fill),
           disabledBackgroundColor: scheme.primary.withValues(alpha: 0.4),
           disabledForegroundColor: scheme.onPrimary.withValues(alpha: 0.6),
         ),

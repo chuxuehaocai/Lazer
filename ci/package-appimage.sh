@@ -126,7 +126,11 @@ filename="Lazer-Linux-$arch.AppImage"
 export OUTPUT="$repo/dist/$filename"
 export ARCH="$arch"
 export PATH="$tools:$PATH"
+# WebKitGTK loads separate web and network processes from the OS. Keep the
+# library, JavaScript engine and helper executables on the same system version.
 "$tools/linuxdeploy-$arch.AppImage" \
+  --exclude-library 'libwebkit2gtk-4.1.so*' \
+  --exclude-library 'libjavascriptcoregtk-4.1.so*' \
   --appdir "$appdir" \
   --executable "$appdir/usr/bin/lazer_nextgen" \
   --library "$mpv" \

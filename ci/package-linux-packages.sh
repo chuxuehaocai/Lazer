@@ -196,7 +196,7 @@ Section: sound
 Priority: optional
 Architecture: $deb_arch
 Installed-Size: $installed_size
-Depends: libc6, libstdc++6, libgtk-3-0 | libgtk-3-0t64, libglib2.0-0 | libglib2.0-0t64, libasound2 | libasound2t64
+Depends: libc6, libstdc++6, libwebkit2gtk-4.1-0, libgtk-3-0 | libgtk-3-0t64, libglib2.0-0 | libglib2.0-0t64, libasound2 | libasound2t64, libpulse0
 Recommends: libmpv2 | libmpv1, libayatana-appindicator3-1 | libappindicator3-1
 Maintainer: Lazer <lazer@naominet.dev>
 Homepage: https://github.com/chuxuehaocai/Lazer
@@ -233,7 +233,9 @@ License: AGPL-3.0-or-later
 URL: https://github.com/chuxuehaocai/Lazer
 BuildArch: $rpm_arch
 Requires: gtk3
+Requires: webkit2gtk4.1
 Requires: alsa-lib
+Requires: pulseaudio-libs
 Recommends: mpv-libs
 Recommends: libayatana-appindicator-gtk3
 

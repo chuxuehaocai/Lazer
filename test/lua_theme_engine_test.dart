@@ -54,6 +54,44 @@ void main() {
     expect(second.layout, first.layout);
   });
 
+  test(
+    'optional UI fields preserve legacy defaults and survive skin snapshots',
+    () {
+      final legacy = LuaThemeEngine.decode({'theme': {}})!.theme!;
+      expect(legacy.cutShape, isNull);
+      expect(legacy.actionFillFor(Brightness.light), isNull);
+      expect(legacy.headingLabels, isEmpty);
+      expect(legacy.springControls, isTrue);
+
+      final skin = LuaThemeEngine.decode({
+        'theme': {
+          'elements': {
+            'controlCut': 99,
+            'springControls': false,
+            'emptyStateHatch': true,
+            'trackDividers': true,
+            'headingLabels': {'library': '// LIBRARY', 'bad': 5},
+            'colors': {'actionFill': '#fffa00'},
+            'darkColors': {'actionFill': '#b8ff3d'},
+          },
+        },
+        'layout': {'showLibraryCounts': true},
+      })!;
+      final theme = skin.theme!;
+      expect(theme.controlCut, 16);
+      expect(theme.cutShape, isA<BeveledRectangleBorder>());
+      expect(theme.headingLabels, {'library': '// LIBRARY'});
+      expect(theme.actionFillFor(Brightness.dark), const Color(0xFFB8FF3D));
+      final restored = LuaThemeEngine.decode({
+        'theme': theme.toJson(),
+        'layout': skin.layout!.toJson(),
+      })!;
+      expect(restored.theme, theme);
+      expect(restored.layout, skin.layout);
+      expect(restored.layout!.showLibraryCounts, isTrue);
+    },
+  );
+
   test('ignores malformed and empty skin responses', () {
     expect(LuaThemeEngine.decode(null), isNull);
     expect(LuaThemeEngine.decode({'theme': 'not-a-map'}), isNull);

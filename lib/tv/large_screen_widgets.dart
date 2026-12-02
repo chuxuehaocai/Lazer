@@ -215,7 +215,6 @@ class LargeScreenArtwork extends StatelessWidget {
     this.icon = Icons.music_note_rounded,
     this.iconScale = .22,
     this.fadeIn = false,
-    this.currentIndicator,
   });
 
   final String? url;
@@ -230,7 +229,6 @@ class LargeScreenArtwork extends StatelessWidget {
   final IconData icon;
   final double iconScale;
   final bool fadeIn;
-  final CurrentTrackIndicator? currentIndicator;
 
   @override
   Widget build(BuildContext context) {
@@ -288,13 +286,12 @@ class LargeScreenArtwork extends StatelessWidget {
                 (BuildContext context, Object error, StackTrace? stack) =>
                     fallback,
           );
-    final clipped = ClipRRect(
+    return ClipRRect(
       borderRadius: circular
           ? BorderRadius.circular(AppleShape.r(context, size / 2))
           : BorderRadius.circular(AppleShape.r(context, radius)),
       child: SizedBox(width: size, height: artHeight, child: art),
     );
-    return currentIndicator?.overArtwork(context, clipped) ?? clipped;
   }
 }
 
@@ -811,9 +808,6 @@ class _LargeScreenTrackRowState extends State<LargeScreenTrackRow>
                 size: 44,
                 radius: 9,
                 iconScale: .34,
-                currentIndicator: widget.rank != null && !widget.selectionMode
-                    ? widget.currentIndicator
-                    : null,
               ),
               const SizedBox(width: 14),
               Expanded(
