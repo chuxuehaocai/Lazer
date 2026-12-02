@@ -4,6 +4,10 @@
 
 <h1 align="center">Lazer</h1>
 
+> **Upcoming repository transfer**
+>
+> Lazer plans to move to the [Sunrise-codes](https://github.com/Sunrise-codes) organization. Until the transfer is complete, please keep opening issues and pull requests in this repository.
+
 <h3 align="center">
   Community: <a href="https://qm.qq.com/q/FR8H7OzrCQ">Join the Take lazer QQ group · 1137280545</a>
 </h3>
@@ -13,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chuxuehaocai/Lazer/actions/workflows/build.yml"><img alt="build" src="https://img.shields.io/badge/build-GitHub%20Actions-6C8EBF"></a>
+  <a href=".github/workflows/build.yml"><img alt="Build workflow" src="https://img.shields.io/badge/build-GitHub%20Actions-6C8EBF"></a>
   <img alt="Flutter" src="https://img.shields.io/badge/Flutter-3.47.0-54C5F8?logo=flutter&logoColor=white">
   <img alt="version" src="https://img.shields.io/badge/Lazer-v2.0.300-8E7CC3">
   <img alt="platforms" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux%20%C2%B7%20Android%20%C2%B7%20iOS-7FB6A4">
@@ -152,7 +156,7 @@ Notes:
 
 ## Automated builds
 
-Pushes to `nextgen` trigger [GitHub Actions](https://github.com/chuxuehaocai/Lazer/actions/workflows/build.yml).
+Pushes to `nextgen` trigger the [build workflow](.github/workflows/build.yml).
 Checks run before platform builds. Pushing a `v*` version tag creates a GitHub
 Release after every build succeeds; tags with a suffix such as `-beta.1` are
 marked as pre-releases. Output filenames follow `Lazer-<OS>-<Arch>`.
