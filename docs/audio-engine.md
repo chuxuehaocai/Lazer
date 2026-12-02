@@ -1,5 +1,24 @@
 # Native audio engine
 
+## ASIO and USB bit-perfect PCM
+
+In HiFi settings, select **ASIO · driver name** on Windows or the connected
+**USB DAC** on Android. Grant USB permission on Android and enable **Bit-perfect**
+before opening the track. Use 100% software volume and turn off AutoMix and
+ReplayGain. The output path panel shows the format negotiated for that track.
+
+The strict path accepts mono or stereo lossless integer PCM at 16, 24 or 32 bits.
+A wider integer endpoint can carry every source bit by adding zero low bits.
+The source rate and channel count must match. An incompatible source, clock or
+occupied device produces a playback error.
+
+On Windows the host uses the first one or two ASIO output channels, reads back
+the driver clock, and feeds the driver's planar buffers. Lazer reserves the
+registered driver across its own instances. The driver's multi-client policy
+determines whether other software can also access the hardware. On Android,
+Lazer claims the UAC2 control and streaming interfaces. Digital loopback or a
+DAC bit test is needed to verify a particular physical output.
+
 The first play command now reaches the transport worker before any successor
 probe. Native queue preparation can block on network bytes, so starting that
 probe during the current track's startup buffer wait could hold its play

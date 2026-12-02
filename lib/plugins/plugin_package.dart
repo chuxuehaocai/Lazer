@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 
 import 'plugin_manifest.dart';
+
 import 'wasm_console.dart';
 
 const maxPluginArchiveBytes = 16 * 1024 * 1024;
@@ -37,6 +38,7 @@ bool isPluginTextResource(String name) =>
     ].any(name.endsWith);
 
 bool isAllowedPluginFile(PluginManifest manifest, String name) =>
+    (name == wasmPageModuleName && manifest.supportsCanvas) ||
     name == 'manifest.json' || name == 'LICENSE' || name == manifest.consoleImage || isPluginTextResource(name) ||
     switch (manifest.runtime) {
       PluginRuntimeKind.lua => name.endsWith('.lua'),
@@ -108,6 +110,11 @@ PluginPackage decodePluginPackage(Uint8List bytes) {
   }
   if (manifest.consoleImage != null) validateConsoleImage(files[manifest.consoleImage]);
   if (manifest.runtime == PluginRuntimeKind.wasm) validateWasmModuleBytes(module);
+  if (manifest.supportsCanvas) {
+    final module = files[wasmPageModuleName];
+    if (module == null) throw const FormatException('Missing view.wasm');
+    validateWasmModuleBytes(module);
+  }
   return PluginPackage(
     manifest,
     files,

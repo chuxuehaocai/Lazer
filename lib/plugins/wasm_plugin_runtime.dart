@@ -84,18 +84,33 @@ class WasmPluginRuntime implements PluginRuntime {
       return Future.error(e, stack);
     }
     _pending++;
-    final deadline = budget != null && budget < timeout ? budget : timeout;
+    final application = budget == null && hostBridge is LuaPluginHostBridge &&
+        (hostBridge as LuaPluginHostBridge).supportsUserEndpoints;
+    final interactive = application && operation == 'page_event';
+    final limit = interactive || (application && operation == 'page_image')
+        ? const Duration(seconds: 15) : timeout;
+    final deadline = budget != null && budget < limit ? budget : limit;
     final result = _tail.then((_) async {
       if (_closed) throw _stopped;
       await start();
       if (_closed) throw _stopped;
       try {
-        final bytes = await _engine.call(request, deadline);
-        if (_closed) throw _stopped;
-        if (bytes.isEmpty || bytes.length > maxWasmMessageBytes) {
-          throw const FormatException('Invalid Wasm response size');
+        var payload = request;
+        final elapsed = Stopwatch()..start();
+        for (var step = 0; step < 256; step++) {
+          final wallLeft = const Duration(minutes: 3) - elapsed.elapsed;
+          if (wallLeft <= Duration.zero) throw const PluginException('Plugin page operation timed out');
+          final bytes = await _engine.call(payload, deadline,
+              endpointWallLimit: interactive ? wallLeft : null);
+          if (_closed) throw _stopped;
+          if (bytes.isEmpty || bytes.length > maxWasmMessageBytes) {
+            throw const FormatException('Invalid Wasm response size');
+          }
+          final result = _decodeResponse(bytes);
+          if (!interactive || result is! Map || result['continuePageEvent'] != true) return result;
+          payload = _encodeRequest('page_continue', {'page': args['page'], 'id': args['id']});
         }
-        return _decodeResponse(bytes);
+        throw const PluginException('Too many page continuations');
       } catch (_) {
         // A trap can leave the guest's own allocator or state inconsistent.
         close();

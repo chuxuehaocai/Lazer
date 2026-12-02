@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "lazer_audio_api.h"
 #include "audio_format.h"
@@ -97,7 +98,7 @@ public:
 
     /* Some system-managed backends expose only an explicitly requested strict
      * path. Mixing must not silently turn that request into processed PCM. */
-    [[nodiscard]] virtual bool strictDirectOutputRequests() const noexcept { return false; }
+    [[nodiscard]] virtual bool strictDirectOutputRequests(std::wstring_view) const noexcept { return false; }
 
     virtual int32_t start(std::string &error) = 0;
     virtual int32_t stop(std::string &error) = 0;

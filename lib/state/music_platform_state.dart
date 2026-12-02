@@ -469,8 +469,8 @@ class _MusicPlatformState {
     List<Track> retained, {
     required bool Function() stillCurrent,
   }) async {
-    state._finishPlaySession();
-    await state._flushPlayUploads();
+    state._playReporter.endSession();
+    await state._playReporter.flush();
     if (!stillCurrent()) return false;
     await state.listenTogether.leave();
     if (!stillCurrent()) return false;
@@ -769,27 +769,6 @@ class _MusicPlatformState {
     } finally {
       state._metadataPending.remove(track.id);
       if (retryForAccount) unawaited(state._refreshMissingArtwork());
-    }
-  }
-
-  Future<void> report(Track track, Duration played, bool submission) async {
-    try {
-      final id = MusicId.tryParse(track.id);
-      if (id == null) return;
-      final gateway = state.catalog.connections.resolve(id);
-      if (gateway.user == null || !gateway.supports(MusicCapability.scrobble)) {
-        return;
-      }
-      state._enqueuePlay(
-        _PlayReport(
-          songId: id.cacheKey,
-          account: gateway.cacheNamespace,
-          kind: submission ? _PlayLogKind.play : _PlayLogKind.start,
-          seconds: played.inSeconds,
-        ),
-      );
-    } catch (_) {
-      // A removed plugin must not interrupt local listening.
     }
   }
 }

@@ -232,11 +232,16 @@ class _HifiGroups {
             if (native && !hifi.usesIosSystemRoute)
               _SwitchRow(
                 label: '独占输出',
-                subtitle: hifi.supportsExclusiveMode
+                subtitle: settings.isAsioOutput
+                    ? 'ASIO 直连驱动，其他应用能否同时播放取决于驱动。'
+                    : hifi.supportsExclusiveMode
                     ? '使用设备独占输出'
                     : '该平台不支持独占输出',
-                value: settings.exclusiveMode,
-                enabled: hifi.supportsExclusiveMode,
+                value:
+                    settings.deviceRequiresExclusive || settings.exclusiveMode,
+                enabled:
+                    hifi.supportsExclusiveMode &&
+                    !settings.deviceRequiresExclusive,
                 onChanged: (bool value) => _update(
                   settings.copyWith(
                     exclusiveMode: value,

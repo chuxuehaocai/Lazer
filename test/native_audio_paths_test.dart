@@ -169,4 +169,26 @@ void main() {
     expect(settings.hasOutputSelection, isFalse);
     expect(settings.toOutputRequest().token, isNull);
   });
+
+  test('ASIO and USB selections always request exclusive device ownership', () {
+    for (final token in [
+      'asio:Studio DAC',
+      'android-usb:/dev/bus/usb/001/002',
+    ]) {
+      final settings = HifiSettings.fromMap({
+        'hifi_output_token': token,
+        'hifi_exclusive': false,
+        'hifi_bit_perfect': true,
+      });
+      final request = settings.toOutputRequest();
+      expect(request.token, token);
+      expect(request.exclusive, isTrue);
+      expect(request.bitPerfect, isTrue);
+      expect(
+        settings.copyWith(clearOutput: true).deviceRequiresExclusive,
+        isFalse,
+      );
+    }
+    expect(const HifiSettings().toOutputRequest().exclusive, isFalse);
+  });
 }

@@ -2,6 +2,7 @@
 // plugin UI through `context.tr`.
 import 'dart:convert';
 
+const wasmPageModuleName = 'view.wasm';
 const wasmConsoleImageName = 'unkernel.wasm.gz';
 
 /// 插件类型。
@@ -87,6 +88,7 @@ class PluginManifest {
       dataPermissions = List<String>.from(
         (json['permissions'] as Map?)?['data'] as List? ?? [],
       ),
+      userEndpoints = (json['permissions'] as Map?)?['userEndpoints'] == true,
       storage = (json['permissions'] as Map?)?['storage'] == true,
       appearance = (json['permissions'] as Map?)?['appearance'] == true,
       navigation = (json['permissions'] as Map?)?['navigation'] == true,
@@ -193,6 +195,7 @@ class PluginManifest {
   final PluginType type;
   final String? consoleImage;
   final PluginRuntimeKind runtime;
+  bool get supportsCanvas => runtime == PluginRuntimeKind.wasm && capabilities.contains('page_canvas_v1');
   final int apiVersion;
   final List<String> capabilities,
       auth,
@@ -245,6 +248,8 @@ class PluginManifest {
                 !_deviceName.hasMatch(p) &&
                 !RegExp(r'[\x00-\x1f<>"|?*]').hasMatch(p),
           );
+
+  final bool userEndpoints;
 
   /// An empty manifest is not a way to grant Wasm host access later.
   void checkHostGrant(bool granted) {
@@ -360,6 +365,7 @@ class PluginManifest {
       'websocket': websocketDomains,
       'websocketServer': websocketServerBindings,
       'data': dataPermissions,
+      if (userEndpoints) 'userEndpoints': true,
       'storage': storage,
       'filesystem': filesystem,
       'appearance': appearance,

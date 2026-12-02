@@ -17,6 +17,7 @@ import '../ui/layout_system.dart';
 import 'lua_plugin_runtime.dart';
 import 'lua_theme_engine.dart';
 import 'plugin_manifest.dart';
+
 import 'wasm_console.dart';
 import 'wasm_console_web.dart';
 import 'plugin_page_navigation.dart';
@@ -366,9 +367,9 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
             plugin.websocketGranted = value['websocketGranted'] == true;
             plugin.websocketServerGranted = value['websocketServerGranted'] == true;
             plugin.filesystemGranted = value['filesystemGranted'] == true;
-          } else if (!plugin.enabled) {
-            // Disabled records get a bounded format check but no execution.
-            _decodeWasm(value['moduleBase64']);
+          } else {
+            plugin.networkGranted = manifest.domains.isNotEmpty && value['networkGranted'] == true;
+            if (!plugin.enabled) _decodeWasm(value['moduleBase64']);
           }
           final grants = value['dataGranted'];
           if (grants is List) {
@@ -394,6 +395,19 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       // Browser storage can be disabled; the current session remains usable.
     }
     _notify();
+  }
+
+  Future<Uint8List> readPageModule(InstalledPlugin plugin) async {
+    if (!plugin.enabled ||
+        plugin.runtime == null ||
+        !_plugins.contains(plugin) ||
+        !plugin.manifest.supportsCanvas) {
+      throw StateError('Plugin page is inactive');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final record =
+        jsonDecode(prefs.getString(_key(plugin.manifest.id)) ?? '{}') as Map;
+    return _decodeWasm(record['viewModuleBase64']);
   }
 
   Future<WasmConsoleSession> openConsole(InstalledPlugin plugin, String language) async {
@@ -559,6 +573,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       await runtime.start();
       final description = await describePluginRuntime(runtime, plugin.manifest.runtime);
       plugin.console = WasmConsoleSpec.parse(plugin.manifest, description);
+      LuaPluginPageEditor.registerDescription(plugin.manifest, description, plugin.pages);
       final skin = await LuaThemeEngine.load(runtime, description);
       plugin.theme = skin?.theme;
       plugin.layout = skin?.layout;
@@ -642,6 +657,8 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     'manifest': plugin.manifest.toJson(),
     'sources': package.sources,
     'resources': package.resources,
+    if (plugin.manifest.supportsCanvas)
+      'viewModuleBase64': base64Encode(package.files[wasmPageModuleName]!),
     if (plugin.manifest.runtime == PluginRuntimeKind.wasm)
       'moduleBase64': base64Encode(package.files[plugin.manifest.entry]!),
     'enabled': plugin.enabled,
@@ -861,7 +878,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   Future<void> setNetworkPermission(String id, bool granted) async {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((value) => value.manifest.id == id);
-    plugin.manifest.checkHostGrant(granted);
+    if (plugin.manifest.domains.isEmpty) plugin.manifest.checkHostGrant(granted);
     if (plugin.networkGranted == granted) return;
     busy = true;
     _notify();
@@ -1003,7 +1020,8 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       throw const PluginException('插件页面控件值无效。');
     }
     final elements = [...page.elements];
-    elements[elementIndex] = element.copyWithValue(value);
+    elements[elementIndex] = element.type == LuaPluginPageElementType.secretField || element.type == LuaPluginPageElementType.qrInput
+        ? element : element.copyWithValue(value);
     plugin.pages[pageIndex] = page.copyWithElements(elements);
     _notify();
     await plugin.runtime?.invoke('page_event', {

@@ -124,6 +124,7 @@ class HifiController extends ChangeNotifier with BuildSafeNotifier {
       : !usesIosSystemRoute &&
             (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
   bool get supportsDoP =>
+      !_settings.isAsioOutput &&
       !usesIosSystemRoute &&
       (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
   // A capability to request strict output, not a claim about the connected DAC.
@@ -590,7 +591,9 @@ class HifiController extends ChangeNotifier with BuildSafeNotifier {
   List<LazerPcmFormatProbe> probeExclusiveFormats() {
     final LazerAudioApi? api = catalogApi;
     final LazerOutputDevice? device = selectedDevice ?? defaultDevice;
-    if (api == null || device == null) return const <LazerPcmFormatProbe>[];
+    if (api == null || device == null || device.token.startsWith('asio:')) {
+      return const <LazerPcmFormatProbe>[];
+    }
     return probeExclusivePcmFormats(api, device.token, <LazerPcmFormatProbe>[
       for (final int rate in <int>[44100, 48000, 88200, 96000, 176400, 192000])
         for (final int bits in <int>[16, 24, 32])

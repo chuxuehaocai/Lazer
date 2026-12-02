@@ -1,4 +1,6 @@
 #include "output_wasapi.h"
+#include "output_asio.h"
+#include "routed_audio_output.h"
 #include "internal.h"
 
 #include <algorithm>
@@ -789,7 +791,7 @@ void WasapiOutput::close() {
 }
 
 std::unique_ptr<AudioOutput> createPlatformAudioOutput() {
-    return std::make_unique<WasapiOutput>();
+    return std::make_unique<RoutedAudioOutput>("asio:", std::make_unique<WasapiOutput>(), createAsioOutput());
 }
 
 }  // namespace lazer::audio

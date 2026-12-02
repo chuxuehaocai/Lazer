@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lazer_nextgen/audio/audio_engine.dart';
+import 'package:lazer_nextgen/audio/hifi_controller.dart';
 import 'package:lazer_nextgen/data/audio_quality.dart';
 import 'package:lazer_nextgen/data/catalog.dart';
 import 'package:lazer_nextgen/data/models.dart';
@@ -265,6 +266,36 @@ void main() {
     expect(engine.openCalls, 2);
     expect(state.playbackError, '音频加载失败，请重试。');
   });
+
+  test(
+    'a saved strict device cannot start playback on a fallback engine',
+    () async {
+      const settings = HifiSettings(
+        outputToken: 'asio:Studio DAC',
+        bitPerfect: true,
+      );
+      final catalog = _Catalog();
+      final engine = _Engine();
+      final hifi = HifiController(
+        settings,
+        engine: null,
+        persist: (_) async {},
+      );
+      addTearDown(hifi.dispose);
+      final state = AppState(
+        catalog: catalog,
+        audioEngine: engine,
+        hifiSettings: settings,
+        hifi: hifi,
+      );
+      addTearDown(state.dispose);
+      state.playQueue([_track]);
+      await _until(() => state.playbackError != null);
+      expect(state.playbackError, '原生音频引擎不可用');
+      expect(catalog.resolveCalls, 0);
+      expect(engine.openCalls, 0);
+    },
+  );
 
   test('audio output recovery stops at the existing retry limit', () async {
     final catalog = _Catalog();

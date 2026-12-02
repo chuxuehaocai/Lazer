@@ -665,11 +665,11 @@ int32_t Engine::open(
     }
 
     const bool autoMix = autoMixMillis_.load(std::memory_order_acquire) > 0;
-    if (autoMix && output_ != nullptr && output_->strictDirectOutputRequests() &&
+    if (autoMix && output_ != nullptr && output_->strictDirectOutputRequests(deviceId_) &&
         (device_.bit_perfect != 0 ||
             doPOutputApplies(device_.dsd_output_mode, currentSource().description()) ||
             nativeDsdOutputApplies(device_.dsd_output_mode, currentSource().description()))) {
-        setErrorLocked("turn AutoMix off before requesting strict USB PCM or DoP output",
+        setErrorLocked("turn AutoMix off before requesting strict direct output output",
             LazerAudioErrorUnsupported);
         return failOpen(LazerAudioErrorUnsupported);
     }
@@ -814,15 +814,7 @@ int32_t Engine::configurePipeline() {
     } else {
         nativeDsdPacker_ = NativeDsdPacker{};
     }
-    const bool exactContainer = target.containerBitsPerSample == target.bitsPerSample ||
-        (target.bitsPerSample == 24 && target.containerBitsPerSample == 32);
-    const bool exactPcmFormat = description.lossless && description.integerPcm &&
-        description.canonicalChannelLayout && description.decoderFormatMatchesStream &&
-        (description.channels == 1 || description.channels == 2) &&
-        description.sampleRate == target.sampleRate &&
-        description.channels == target.channels && description.bitsPerSample == target.bitsPerSample &&
-        exactContainer &&
-        (target.bitsPerSample == 16 || target.bitsPerSample == 24 || target.bitsPerSample == 32);
+    const bool exactPcmFormat = target.preservesIntegerPcm(description);
     if (!outputSession_.doP && !outputSession_.nativeDsd &&
         autoMixMillis_.load(std::memory_order_acquire) == 0 &&
         device_.bit_perfect != 0 && (!exactPcmFormat || !outputSession_.hasExactTransport())) {
@@ -1090,17 +1082,7 @@ int32_t Engine::queueReader(
     }
 
     if (requireBitPerfect) {
-        const StreamDescription &description = prepared->source.description();
-        const bool exactContainer = target.containerBitsPerSample == target.bitsPerSample ||
-            (target.bitsPerSample == 24 && target.containerBitsPerSample == 32);
-        const bool exactPcmFormat = description.lossless && description.integerPcm &&
-            description.canonicalChannelLayout && description.decoderFormatMatchesStream &&
-            (description.channels == 1 || description.channels == 2) &&
-            description.sampleRate == target.sampleRate &&
-            description.channels == target.channels && description.bitsPerSample == target.bitsPerSample &&
-            exactContainer &&
-            (target.bitsPerSample == 16 || target.bitsPerSample == 24 || target.bitsPerSample == 32);
-        if (!exactPcmFormat) {
+        if (!target.preservesIntegerPcm(prepared->source.description())) {
             abandonPreparation();
             return LazerAudioErrorUnsupported;
         }
@@ -1592,10 +1574,10 @@ int32_t Engine::setAutoMix(int32_t durationMillis) {
     std::unique_lock apiGuard(apiMutex_, std::try_to_lock);
     if (!apiGuard.owns_lock() || state_.load(std::memory_order_acquire) == LazerAudioStatePreparing)
         return LazerAudioErrorState;
-    if (durationMillis > 0 && output_ != nullptr && output_->strictDirectOutputRequests() &&
+    if (durationMillis > 0 && output_ != nullptr && output_->strictDirectOutputRequests(deviceId_) &&
         (bitPerfectActive_.load(std::memory_order_acquire) ||
             dopActive_.load(std::memory_order_acquire))) {
-        setErrorLocked("turn strict USB PCM or DoP off before enabling AutoMix",
+        setErrorLocked("turn strict direct output off before enabling AutoMix",
             LazerAudioErrorUnsupported);
         return LazerAudioErrorUnsupported;
     }

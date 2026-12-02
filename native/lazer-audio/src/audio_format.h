@@ -70,6 +70,24 @@ struct TargetFormat {
     /* Physical output word width for nativeDsdRawBytes seek alignment; zero keeps the generic byte grid. */
     int32_t nativeDsdWordBytes = 0;
 
+    // ASIO and UAC2 integer endpoints can carry a narrower source by padding low bits.
+    bool allowsPcmPadding = false;
+
+    [[nodiscard]] bool preservesIntegerPcm(const StreamDescription &source) const noexcept {
+        const bool supportedDepth = source.bitsPerSample == 16 || source.bitsPerSample == 24 ||
+            source.bitsPerSample == 32;
+        const bool supportedTarget = bitsPerSample == 16 || bitsPerSample == 24 || bitsPerSample == 32;
+        const bool supportedContainer = containerBitsPerSample == bitsPerSample ||
+            (bitsPerSample == 24 && containerBitsPerSample == 32) ||
+            (allowsPcmPadding && bitsPerSample == 16 &&
+                (containerBitsPerSample == 24 || containerBitsPerSample == 32));
+        return source.lossless && source.integerPcm && source.canonicalChannelLayout &&
+            source.decoderFormatMatchesStream && (channels == 1 || channels == 2) &&
+            source.channels == channels && source.sampleRate == sampleRate &&
+            supportedDepth && supportedTarget && supportedContainer &&
+            (bitsPerSample == source.bitsPerSample || (allowsPcmPadding && bitsPerSample > source.bitsPerSample));
+    }
+
     [[nodiscard]] bool isFloat() const noexcept { return bitsPerSample == 0; }
     [[nodiscard]] int32_t frameBytes() const noexcept {
         const int32_t containerBits = containerBitsPerSample > 0

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'plugin_endpoint.dart';
 import 'lua_plugin_runtime.dart';
 import 'plugin_manifest.dart';
 
@@ -44,7 +45,11 @@ final class LuaPluginHostBridge implements PluginHostBridge {
     Future<Object?> Function(Map<String, dynamic> spec)? onPlayerControl,
     Future<Object?> Function(Map<String, dynamic> spec)? onColors,
     void Function(Map<String, dynamic> record)? onLog,
-  }) : _runtime = LuaPluginRuntime(
+  }) : _manifest = manifest,
+       _onPageAdded = onPageAdded,
+       _endpoint = manifest.userEndpoints && permissionRequester != null
+           ? PluginEndpoint(permissionRequester) : null,
+       _runtime = LuaPluginRuntime(
          manifest: _bridgeManifest(manifest),
          sources: <String, String>{_entry: _forwarder},
          resources: resources,
@@ -105,6 +110,20 @@ return { call = function(operation, args)
 end }
 ''';
 
+  final Future<Object?> Function(Map<String, dynamic>)? _onPageAdded;
+  final PluginEndpoint? _endpoint;
+  final PluginManifest _manifest;
+
+  /// Only render artwork from the plugin's declared HTTPS domains, without
+  /// session cookies, through the declared network permission.
+  Future<Uint8List?> posterImage(String url) async {
+    final uri = Uri.tryParse(url);
+    final endpoint = _endpoint;
+    if (endpoint == null || uri == null) return null;
+    return endpoint.thumbnail(_manifest, uri);
+  }
+
+  bool get supportsUserEndpoints => _endpoint != null;
   final LuaPluginRuntime _runtime;
   final Map<String, String> resources;
   final String dataDirectory;
@@ -129,6 +148,7 @@ end }
 
   @override
   Future<void> shutdown() async {
+    _endpoint?.close();
     await _runtime.shutdown();
   }
 
@@ -136,6 +156,16 @@ end }
   Future<Uint8List> call(String operation, Uint8List args) async {
     try {
       final decoded = jsonDecode(utf8.decode(args, allowMalformed: false));
+      if (operation == 'add_page' && _onPageAdded != null && decoded is Map<String, dynamic>) {
+        return _envelope({'ok': true, 'value': await _onPageAdded(decoded)});
+      }
+      if (operation == 'endpoint_http') {
+        final endpoint = _endpoint;
+        if (endpoint == null || decoded is! Map<String, dynamic>) {
+          throw const PluginException('Endpoint permission unavailable');
+        }
+        return _envelope({'ok': true, 'value': await endpoint.send(decoded)});
+      }
       final value = await _runtime.invoke(
         operation,
         decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{},

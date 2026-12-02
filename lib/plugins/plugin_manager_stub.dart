@@ -70,6 +70,8 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   LazerThemeTokens? get activeTheme => null;
   LazerLayoutDefinition? get activeLayout => null;
   int get skinRevision => 0;
+  Future<Uint8List> readPageModule(InstalledPlugin plugin) async =>
+      throw UnsupportedError('Plugin page unavailable');
   Future<WasmConsoleSession> openConsole(InstalledPlugin plugin, String language) async =>
       throw UnsupportedError('Wasm console unavailable');
   bool busy = false;

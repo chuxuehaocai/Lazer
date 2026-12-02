@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'plugin_manifest.dart';
+
 /// 插件页面 `text_field` 里 `value` 的长度上限。
 ///
 /// 原来是 2048：皮肤类插件想把令牌 JSON 回显到页面上，很容易就超了，而超限
@@ -298,6 +300,10 @@ enum LuaPluginPageElementType {
   select,
   slider,
   textField,
+  secretField,
+  copyText,
+  qrInput,
+  exportImage,
 }
 
 extension LuaPluginPageElementTypeParsing on LuaPluginPageElementType {
@@ -326,6 +332,14 @@ extension LuaPluginPageElementTypeParsing on LuaPluginPageElementType {
       case 'slider':
       case 'number':
         return LuaPluginPageElementType.slider;
+      case 'secret_field':
+        return LuaPluginPageElementType.secretField;
+      case 'qr_input':
+        return LuaPluginPageElementType.qrInput;
+      case 'export_image':
+        return LuaPluginPageElementType.exportImage;
+      case 'copy_text':
+        return LuaPluginPageElementType.copyText;
       case 'text_field':
       case 'textfield':
       case 'input':
@@ -345,6 +359,10 @@ extension LuaPluginPageElementTypeParsing on LuaPluginPageElementType {
     LuaPluginPageElementType.select => 'select',
     LuaPluginPageElementType.slider => 'slider',
     LuaPluginPageElementType.textField => 'text_field',
+    LuaPluginPageElementType.secretField => 'secret_field',
+    LuaPluginPageElementType.copyText => 'copy_text',
+    LuaPluginPageElementType.qrInput => 'qr_input',
+    LuaPluginPageElementType.exportImage => 'export_image',
   };
 }
 
@@ -616,6 +634,10 @@ class LuaPluginPageElement {
     final type = LuaPluginPageElementTypeParsing.parse(spec['type'] ?? 'text');
     final interactive = {
       LuaPluginPageElementType.button,
+      LuaPluginPageElementType.copyText,
+      LuaPluginPageElementType.qrInput,
+      LuaPluginPageElementType.exportImage,
+      LuaPluginPageElementType.secretField,
       LuaPluginPageElementType.toggle,
       LuaPluginPageElementType.select,
       LuaPluginPageElementType.slider,
@@ -811,7 +833,9 @@ class LuaPluginPageElement {
   }
 
   bool accepts(Object? candidate) =>
-      _accepts(type, candidate, options, min, max) &&
+      (type == LuaPluginPageElementType.secretField || type == LuaPluginPageElementType.qrInput)
+          ? candidate is String && candidate.length <= kMaxPluginPageTextFieldChars
+          : _accepts(type, candidate, options, min, max) &&
       (type != LuaPluginPageElementType.textField ||
           (candidate is String &&
               candidate.length <= kMaxPluginPageTextFieldChars));
@@ -833,6 +857,10 @@ class LuaPluginPageElement {
         return value is num && value.isFinite && value >= min && value <= max;
       case LuaPluginPageElementType.textField:
         return value is String;
+      case LuaPluginPageElementType.secretField:
+      case LuaPluginPageElementType.qrInput:
+      case LuaPluginPageElementType.exportImage:
+      case LuaPluginPageElementType.copyText:
       case LuaPluginPageElementType.button:
       case LuaPluginPageElementType.text:
       case LuaPluginPageElementType.section:
@@ -863,6 +891,9 @@ class LuaPluginPage {
     required this.icon,
     required this.elements,
     this.layout = const LuaPluginPageLayout(),
+    this.nowPlaying = false,
+    this.canvas = false,
+    this.landscape = false,
   });
 
   final String pluginId;
@@ -873,6 +904,7 @@ class LuaPluginPage {
   final String icon;
   final List<LuaPluginPageElement> elements;
   final LuaPluginPageLayout layout;
+  final bool nowPlaying, canvas, landscape;
 
   static final RegExp _idPattern = RegExp(r'^[a-zA-Z0-9_.-]{1,64}$');
 
@@ -888,7 +920,9 @@ class LuaPluginPage {
     final title = spec['title'] ?? spec['label'];
     final subtitle = spec['subtitle'] ?? spec['description'] ?? '';
     final icon = spec['icon'] ?? 'extension';
-    final rawElements = spec['elements'] ?? spec['children'];
+    final items = spec['elements'] ?? spec['children'];
+    // Lua's empty table may arrive as a map; it has the same empty contents.
+    final rawElements = items is Map && items.isEmpty ? const [] : items;
     if (id is! String ||
         !_idPattern.hasMatch(id) ||
         title is! String ||
@@ -931,6 +965,9 @@ class LuaPluginPage {
       title: title,
       subtitle: subtitle,
       icon: icon,
+      nowPlaying: spec['nowPlaying'] == true,
+      canvas: spec['surface'] == 'canvas',
+      landscape: spec['orientation'] == 'landscape',
       elements: List.unmodifiable(elements),
       layout: layout,
     );
@@ -943,6 +980,9 @@ class LuaPluginPage {
     'subtitle': subtitle,
     'icon': icon,
     'layout': layout.toJson(),
+    if (nowPlaying) 'nowPlaying': true,
+    if (canvas) 'surface': 'canvas',
+    if (landscape) 'orientation': 'landscape',
     'elements': <Map<String, Object?>>[
       for (final element in elements) element.toSpec(),
     ],
@@ -1004,6 +1044,9 @@ class LuaPluginPage {
     icon: icon ?? this.icon,
     elements: List.unmodifiable(elements ?? this.elements),
     layout: layout ?? this.layout,
+    nowPlaying: nowPlaying,
+    canvas: canvas,
+    landscape: landscape,
   );
 
   LuaPluginPage copyWithElements(List<LuaPluginPageElement> next) =>
@@ -1016,6 +1059,32 @@ class LuaPluginPage {
 /// elements, but every edit is re-validated here and stays inside that
 /// plugin's own page list.
 abstract final class LuaPluginPageEditor {
+  /// Static pages share the same ids, bounds and edit rules as host.add_page.
+  static void registerDescription(
+    PluginManifest manifest,
+    Object? description,
+    List<LuaPluginPage> pages,
+  ) {
+    if (description is! Map || description['pages'] == null) return;
+    final specs = description['pages'];
+    if (specs is Map && specs.isEmpty) return;
+    if (specs is! List || specs.length > maxPages) {
+      throw const FormatException('Invalid plugin pages');
+    }
+    for (final spec in specs) {
+      if (spec is! Map) throw const FormatException('Invalid plugin page');
+      final page = LuaPluginPage.fromSpec(
+        pluginId: manifest.id,
+        pluginName: manifest.name,
+        spec: Map<String, dynamic>.from(spec),
+      );
+      if (page.canvas && !manifest.supportsCanvas) {
+        throw const FormatException('Missing page_canvas_v1');
+      }
+      register(pages, page);
+    }
+  }
+
   /// How many pages a single plugin may keep.
   static const int maxPages = 16;
 
@@ -1351,6 +1420,7 @@ IconData luaPluginIcon(String name) => switch (name) {
   'info' => Icons.info_outline_rounded,
   'music_note' => Icons.music_note_rounded,
   'lyrics' => Icons.lyrics_outlined,
+  'piano' => Icons.piano_rounded,
   'play' => Icons.play_arrow_rounded,
   _ => Icons.extension_rounded,
 };

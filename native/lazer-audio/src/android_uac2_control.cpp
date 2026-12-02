@@ -128,7 +128,7 @@ int PreparePcmDevice(libusb_device_handle* handle, const std::uint32_t rate,
             if (general_count != 1 || format_count != 1 || c.channel_count != channels ||
                 (c.channel_config != 0 && c.channel_config != (channels == 2 ? 3u : 1u)) ||
                 c.valid_bit_resolution < minimum_bits ||
-                !((c.valid_bit_resolution == 16 && c.subslot_size_bytes == 2) ||
+                !((c.valid_bit_resolution == 16 && c.subslot_size_bytes >= 2 && c.subslot_size_bytes <= 4) ||
                   (c.valid_bit_resolution == 24 && (c.subslot_size_bytes == 3 || c.subslot_size_bytes == 4)) ||
                   (c.valid_bit_resolution == 32 && c.subslot_size_bytes == 4))) continue;
             bool endpoints_valid = true;

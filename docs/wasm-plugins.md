@@ -8,6 +8,37 @@
 
 示例的 `stream` 操作还会返回一个内嵌原始 WAV 的 `data:` URI。验证脚本会解码并检查两首不同的 1 秒音频。**有效的音频字节不等于所有播放器都支持这个 URI**：Lazer 原生 HiFi 路径将非 HTTP(S) 地址交给本地文件路径处理。验证插件导入时请以搜索为准，不以设备能否发声为准。
 
+## 正在播放页右上角的插件入口
+
+在 `describe` 返回的 `pages` 数组里注册页面，或使用已有的 `host.add_page`。页面设置 `nowPlaying: true` 即可使用播放器右上角入口，图标取自页面的 `icon`，提示文字取自 `title`。只有一个可用页面时点图标直接打开，有多个时由菜单选择。桌面和移动端共用此规则，停用插件会移除它的入口。普通表单页可直接使用。
+
+```json
+{"providers":[],"pages":[{"id":"notes","title":"歌曲笔记","icon":"lyrics","nowPlaying":true,"elements":[{"type":"text","text":"我的笔记"}]}]}
+```
+
+### 实时画布
+
+需要连续绘图和输入的 Wasm 插件可在清单的 `capabilities` 中声明 `page_canvas_v1`，把第二个标准 Wasm ABI 模块命名为 `view.wasm` 并放在 ZIP 根目录。对应的页面增加 `"surface":"canvas"`，可选 `"orientation":"landscape"`。打开页面时创建独立实例，离开页面或禁用插件时释放。多个页面可共享同一模块，通过请求中的 `page` 区分。模块大小、内存和消息上限与主模块相同。
+
+视图模块处理 `page_event`，返回包含 `view` 和可选 `request` 的对象。
+
+```json
+{"view":{"size":[640,360],"background":4279244064,"polygons":[[4286688448,10,10,80,10,45,55]],"heading":"预览","text":"点按钮开始","actions":[{"id":"begin","label":"开始"}]}}
+```
+
+- `event` 可以是 `open`、`track`、`action`、`frame`、`background` 或 `reply`。首次打开或换歌时提供 `track`，包含标题、艺人、时长和封面种子。无当前歌曲时为 `null`。每次事件提供播放位置 `position`、单调时钟 `time`（均为毫秒）以及 `playing`、`buffering`。
+- `view` 是完整视图。多边形格式为 `[ARGB,x1,y1,x2,y2,x3,y3,...]`，坐标以 `size` 为基准。最多 4096 个多边形，每个最多 32 个顶点。普通布局显示文字面板，`overlay:"hud"` 可将操作放在画布上方。`actions` 最多显示 24 项，支持 `enabled:false`。
+- `animate:true` 订阅帧，前一帧处理完才发送下一帧。`inputs` 包含触控或鼠标事件 `["down"|"move"|"up"|"cancel",pointer,x,y,position]` 以及在 `view.keys` 中订阅的键盘事件 `["keydown"|"keyup",key,position]`。点击页面按钮时，`action` 是插件声明的按钮 ID。
+- `request` 每次可请求一个宿主操作，结果作为 `reply` 事件返回，携带原始 `tag` 和 `value` 或 `error`。单次事件链最多 24 步。长文本和歌词先经 `page_chunk` 分批送入模块，其参数为 `{page,kind,data}`。
+
+| `request.op` | 参数及结果 |
+| --- | --- |
+| `playback` | 可选 `playing` 和毫秒位置 `seek`，用于暂停、跳转或继续。 |
+| `lyrics` | 以 `kind:"lyrics"` 返回多批行数据。每行含 `text,time,words`，逐字时间为 `[开始毫秒,时长毫秒,文字]`。 |
+| `audioLevels` | `duration` 为 100 至 10000 毫秒，返回 `[播放位置,低频均方根,平均相邻采样差]` 数组。 |
+| `pickText` | 仅限按钮触发的请求链。传入 `extension`，用户选择 UTF-8 文件后以 `kind:"text"` 分块传回，取消返回 `false`。上限 512 KiB。 |
+| `read / write / remove` | 需要 `permissions.storage:true`。传入 `namespace`（可省略）和 `key`，或 `perTrack:true` 使用当前歌曲的键。存储按插件 ID 隔离。`write` 接受短字符串或字符串列表，也可用 `pickedText:true` 保存本页最近选中的文件内容。`read` 支持 `streamText:true` 分块读取文本。 |
+
 ## Linux 控制台插件
 
 导入 [Lazer Linux 插件 ZIP](../examples/wasm/lazer.linux-1.0.0.zip)，点击插件行的终端图标，在控制台选择 CPU 和内存并启动。默认 1 核、512 MiB。手机和平板在终端上方显示特殊键栏，点亮 Ctrl 或 Alt 后可与下一个键组合，横向滑动可使用导航和编辑键。每次启动使用临时根文件系统，停止客机或离开控制台页面会丢弃其中的文件。
@@ -111,6 +142,23 @@ main.wasm         # 已编译的 wasm32 二进制，不是 WAT、Base64 或源�
 
 Wasm 插件的 `stream.url` 只接受绝对 `http(s)` 地址（不带用户名密码）或 `data:audio/*` 内联音频；`file:`、相对路径和本地绝对路径会被拒绝。这是 Wasm 与 Lua 的边界差异：Lua 插件沿用旧的嵌入路径，Wasm 模块读不到宿主机文件。
 | `session` / `logout` | 分别返回 `null` / `true`；示例没有账号和持久状态。 |
+
+## 自定义服务器与导出
+
+原生端的 WASM 插件可在清单中声明 `"permissions":{"userEndpoints":true}`，然后调用 `endpoint_http`。宿主在首次访问每个源时显示协议、主机和端口，请求用户授权。授权随实例关闭而失效。接口支持用户授权的 HTTP 和 HTTPS 源，包括 localhost，每个实例最多 8 个源，不跟随重定向。安装预检期间不能访问这些服务器。
+
+`endpoint_http` 接收 `{url,method,headers,body,encoding}`，返回 `{status,headers,body}`。方法可选 GET 或 POST。`encoding:"base64"` 对请求体和响应体都使用 Base64，缺省交换 UTF-8 文本。二进制 AES 可用 `crypto` 的 `plainEncoding:"base64"` 表示明文字节。用户点击页面控件发起请求时，等待服务器连接或授权的时间单独计时，整个操作仍有三分钟墙钟上限。已声明自定义服务器的原生插件可在这一交互中使用每步 15 秒的执行预算。返回 `{"continuePageEvent":true}` 可分段处理，宿主串行调用 `page_continue({page,id})`，最多 256 步，期间不穿插其他事件。
+
+插件页面支持以下交互控件：
+
+| 类型 | 用户操作与模块响应 |
+| --- | --- |
+| `secret_field` | 打开单行遮挡输入框，确认后触发 `page_event`。控件不保留输入值。 |
+| `qr_input` | 用户选择图片，由宿主识别二维码，向 `page_event` 传入解码后的文本。 |
+| `copy_text` | 点击后依次调用 `page_copy({page,id,part,version})`。从第 0 段开始，模块返回 `{text,version,done}`，版本须保持一致。成功读完整份文本后才写入剪贴板，最多 512 段、4 Mi 个 UTF-16 码元。 |
+| `export_image` | 点击后调用 `page_image({page,id})`，返回 `{width,height,layers}`。宿主生成 PNG 并展示预览，用户选择保存。 |
+
+图像逻辑尺寸每边最多 2048 像素，`pixelRatio` 可选 1 或 2，PNG 按对应倍率输出，每幅最多 512 层。从前往后列出的图层依次绘制。公共坐标是 `x,y,w,h`。文字层使用 `text,size`，单行超宽显示省略号。圆角矩形使用 `fill`（六位 RGB）和 `radius`。图片层使用 `asset` 指向插件包中包含 Base64 图像的文本资源。远程缩略图用 `url` 指定，最多 64 个。原生宿主只访问清单 `permissions.network` 中声明的 HTTPS 域名，并检查插件管理中的网络授权。这些缩略图请求不携带账号 Cookie。
 
 ## 大小和时间限制
 

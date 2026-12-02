@@ -14,8 +14,6 @@
 #include <cstdint>
 #include <vector>
 
-#include "internal.h"
-
 namespace lazer::audio {
 
 class RingBuffer {

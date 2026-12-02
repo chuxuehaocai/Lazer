@@ -22,6 +22,8 @@ enum _Phase { fresh, starting, ready, calling, closed }
 final class WasmExecutor {
   late final _worker = platform.WasmWorker(_reply, _failure, _hostCall);
   final _clock = Stopwatch();
+  Stopwatch? _endpointWall;
+  Duration _endpointWallLimit = Duration.zero;
   _Phase _phase = _Phase.fresh;
   Completer<Uint8List?>? _pending;
   Timer? _guard;
@@ -49,12 +51,15 @@ final class WasmExecutor {
     });
   }
 
-  Future<Uint8List> call(Uint8List request, Duration timeout) async {
+  Future<Uint8List> call(Uint8List request, Duration timeout, {Duration? endpointWallLimit}) async {
     if (_phase != _Phase.ready) {
       throw StateError('The WebAssembly instance is not ready for a call.');
     }
     _phase = _Phase.calling;
-    return (await _dispatch(timeout, () {
+    _endpointWallLimit = endpointWallLimit ?? Duration.zero;
+    _endpointWall = endpointWallLimit == null ? null : (Stopwatch()..start());
+    final limit = endpointWallLimit != null && endpointWallLimit < timeout ? endpointWallLimit : timeout;
+    return (await _dispatch(limit, () {
       if (request.length > maxWasmMessageBytes) {
         throw const FormatException('WebAssembly request is too large.');
       }
@@ -67,7 +72,28 @@ final class WasmExecutor {
     if (handler == null) {
       throw const FormatException('This module has no host bridge.');
     }
-    return handler(operation, args);
+    final wall = _endpointWall;
+    if (wall == null || operation != 'endpoint_http') return handler(operation, args);
+    if (_clock.elapsed >= _budget || wall.elapsed >= _endpointWallLimit) {
+      _timeOut();
+      throw TimeoutException('WebAssembly operation exceeded its deadline.');
+    }
+    // The guest is suspended on I/O or an origin confirmation. Keep both a
+    // cumulative guest execution limit and an absolute wall-clock limit.
+    _clock.stop();
+    _guard?.cancel();
+    _guard = Timer(_endpointWallLimit - wall.elapsed, _timeOut);
+    try {
+      return await handler(operation, args);
+    } finally {
+      if (_phase == _Phase.calling && identical(wall, _endpointWall)) {
+        _clock.start();
+        _guard?.cancel();
+        final guestLeft = _budget - _clock.elapsed;
+        final wallLeft = _endpointWallLimit - wall.elapsed;
+        _guard = Timer(guestLeft < wallLeft ? guestLeft : wallLeft, _timeOut);
+      }
+    }
   }
 
   Future<Uint8List?> _dispatch(Duration timeout, void Function() send) {
@@ -93,7 +119,10 @@ final class WasmExecutor {
   void _reply(Uint8List? bytes) {
     if (_phase == _Phase.closed) return;
     // A reply may have been queued before the timer got CPU time.
-    if (_clock.elapsed >= _budget) return _timeOut();
+    final wall = _endpointWall;
+    if (_clock.elapsed >= _budget || (wall != null && wall.elapsed >= _endpointWallLimit)) {
+      return _timeOut();
+    }
     if (!((_phase == _Phase.starting && bytes == null) ||
         (_phase == _Phase.calling &&
             bytes != null &&
@@ -122,6 +151,8 @@ final class WasmExecutor {
   );
 
   void _clearDeadline() {
+    _endpointWall?.stop();
+    _endpointWall = null;
     _guard?.cancel();
     _guard = null;
     _clock.stop();

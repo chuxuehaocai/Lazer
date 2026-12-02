@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../animation/apple_modal.dart';
 import '../l10n/app_localizations.dart';
@@ -14,6 +15,10 @@ import '../widgets/apple_ui.dart';
 import '../widgets/settings_detail.dart';
 import '../widgets/text_input_dialog.dart';
 import 'settings_search.dart';
+import 'plugin_canvas_page.dart';
+import 'plugin_page_media.dart';
+import '../plugins/wasm_plugin_runtime.dart';
+import '../plugins/plugin_host_bridge.dart';
 
 /// Renders the bounded settings controls registered by enabled Lua plugins.
 ///
@@ -162,19 +167,66 @@ class _LuaPluginPageTile extends StatelessWidget {
         ? context.tr(page.pluginName)
         : '${context.tr(page.pluginName)} · ${context.tr(page.subtitle)}',
     trailing: const Icon(Icons.chevron_right_rounded),
-    onTap: () => SettingsDetailHost.open(
-      context,
-      page: (_) => LuaPluginPageView(
-        state: state,
-        pluginId: page.pluginId,
-        pageId: page.id,
-      ),
-      view: (_) => LuaPluginPageView(
-        state: state,
-        pluginId: page.pluginId,
-        pageId: page.id,
-      ),
-    ),
+    onTap: () => _openPluginPage(context, state, page, fromSettings: true),
+  );
+}
+
+void _openPluginPage(
+  BuildContext context,
+  AppState state,
+  LuaPluginPage page, {
+  bool fromSettings = false,
+}) {
+  Widget buildPage(BuildContext context) =>
+      LuaPluginPageView(state: state, pluginId: page.pluginId, pageId: page.id);
+  if (fromSettings && !page.canvas) {
+    SettingsDetailHost.open(context, page: buildPage, view: buildPage);
+  } else {
+    Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute(builder: buildPage, fullscreenDialog: page.canvas),
+    );
+  }
+}
+
+/// One active contribution opens directly. Multiple pages share a menu so the
+/// player header keeps the same width as more plugins are installed.
+class NowPlayingPluginButton extends StatelessWidget {
+  const NowPlayingPluginButton({super.key, required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: state.pluginManager,
+    builder: (context, _) {
+      final pages = state.pluginManager.pluginPages
+          .where((p) => p.nowPlaying)
+          .toList();
+      if (pages.isEmpty) return const SizedBox.shrink();
+      if (pages.length == 1) {
+        final page = pages.single;
+        return IconButton(
+          tooltip: context.tr(page.title),
+          icon: Icon(luaPluginIcon(page.icon)),
+          onPressed: () => _openPluginPage(context, state, page),
+        );
+      }
+      return PopupMenuButton<LuaPluginPage>(
+        tooltip: context.tr('插件页面'),
+        icon: const Icon(Icons.extension_outlined),
+        onSelected: (p) => _openPluginPage(context, state, p),
+        itemBuilder: (_) => [
+          for (final page in pages)
+            PopupMenuItem(
+              value: page,
+              child: ListTile(
+                leading: Icon(luaPluginIcon(page.icon)),
+                title: Text(context.tr(page.title)),
+                subtitle: Text(page.pluginName),
+              ),
+            ),
+        ],
+      );
+    },
   );
 }
 
@@ -207,8 +259,21 @@ class LuaPluginPageView extends StatelessWidget {
       if (page == null) {
         return SettingsDetailScaffold(
           title: context.tr('插件页面'),
-          child: const Center(child: CircularProgressIndicator()),
+          child: const SizedBox.shrink(),
         );
+      }
+      if (page.canvas) {
+        final plugin = state.pluginManager.plugins
+            .where((p) => p.manifest.id == page.pluginId)
+            .firstOrNull;
+        if (plugin != null && plugin.runtime != null) {
+          return PluginCanvasPage(
+            key: ObjectKey(plugin.runtime),
+            state: state,
+            plugin: plugin,
+            page: page,
+          );
+        }
       }
       final layout = page.layout;
       return SettingsDetailScaffold(
@@ -345,7 +410,8 @@ class _LuaPluginPageElementView extends StatelessWidget {
       builder: (_) => AppTextInputDialog(
         title: context.tr(element.title),
         initialValue: element.value is String ? element.value as String : '',
-        maxLines: element.maxLines,
+        maxLines: element.type == LuaPluginPageElementType.secretField ? 1 : element.maxLines,
+        obscureText: element.type == LuaPluginPageElementType.secretField,
         maxLength: kMaxPluginPageTextFieldChars,
         hintText: element.placeholder.isEmpty
             ? context.tr('输入内容')
@@ -354,6 +420,37 @@ class _LuaPluginPageElementView extends StatelessWidget {
     );
     if (!context.mounted || value == null) return;
     await _event(context, value);
+  }
+
+  Future<void> _copy(BuildContext context) async {
+    final plugin = state.pluginManager.plugins.where((p) => p.manifest.id == element.pluginId).firstOrNull;
+    final runtime = plugin?.runtime;
+    if (runtime == null || plugin == null || !plugin.enabled) return;
+    try {
+      final buffer = StringBuffer();
+      String? version;
+      for (var part = 0; part < 512; part++) {
+        final reply = await runtime.invoke('page_copy', {
+          'page': element.pageId, 'id': element.id, 'part': part, 'version': version,
+        });
+        if (!context.mounted || !identical(plugin.runtime, runtime) || !plugin.enabled) return;
+        if (reply is! Map || reply['text'] is! String || reply['version'] is! String ||
+            (part > 0 && version != reply['version']) || reply['done'] is! bool) {
+          break;
+        }
+        version = reply['version'] as String;
+        buffer.write(reply['text']);
+        if (buffer.length > 4 * 1024 * 1024) break;
+        if (reply['done'] == true) {
+          await Clipboard.setData(ClipboardData(text: buffer.toString()));
+          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr('已复制'))));
+          return;
+        }
+      }
+      throw const FormatException('无法导出插件文本。');
+    } catch (error) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr('$error'))));
+    }
   }
 
   Widget _control(BuildContext context) {
@@ -458,6 +555,46 @@ class _LuaPluginPageElementView extends StatelessWidget {
             ),
           ),
         );
+      case LuaPluginPageElementType.qrInput:
+      case LuaPluginPageElementType.exportImage:
+        return Padding(
+          padding: SettingsSpacing.rowPadding,
+          child: SpringOutlinedButton(
+            onPressed: !element.enabled ? null : () async {
+              final runtime = state.pluginManager.plugins.where((p) => p.manifest.id == element.pluginId && p.enabled).firstOrNull?.runtime;
+              if (runtime == null) return;
+              try {
+                if (element.type == LuaPluginPageElementType.qrInput) {
+                  final qr = await pickPluginQr();
+                  if (context.mounted && qr != null &&
+                      state.pluginManager.plugins.any((p) => identical(p.runtime, runtime) && p.enabled)) {
+                    await _event(context, qr);
+                  }
+                } else {
+                  final reply = await runtime.invoke('page_image', {'page': element.pageId, 'id': element.id});
+                  final bridge = runtime is WasmPluginRuntime ? runtime.hostBridge : null;
+                  if (context.mounted) {
+                    await showPluginPoster(context, reply,
+                        bridge is LuaPluginHostBridge ? bridge.resources : const {}, element.title,
+                        loadImage: bridge is LuaPluginHostBridge ? bridge.posterImage : null);
+                  }
+                }
+              } catch (error) {
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr('$error'))));
+              }
+            },
+            child: Text(context.tr(element.title)),
+          ),
+        );
+      case LuaPluginPageElementType.copyText:
+        return Padding(
+          padding: SettingsSpacing.rowPadding,
+          child: SpringOutlinedButton(
+            onPressed: element.enabled ? () => _copy(context) : null,
+            child: Text(context.tr(element.title)),
+          ),
+        );
+      case LuaPluginPageElementType.secretField:
       case LuaPluginPageElementType.textField:
         final value = element.value is String ? element.value as String : '';
         return SettingsRow(

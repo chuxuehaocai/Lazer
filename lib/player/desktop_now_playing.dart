@@ -1,4 +1,5 @@
 import '../gateway/music_models.dart';
+import '../ui/plugin_settings.dart';
 import '../animation/apple_spring.dart';
 import '../animation/view_transitions.dart';
 import 'dart:async';
@@ -349,27 +350,37 @@ class DesktopNowPlaying extends StatelessWidget {
                             ),
                           ),
                           const Spacer(),
-                          WindowChromeActions(
-                            children: [
-                              AccessibleIconButton(
-                                key: const ValueKey('desktop-search-osu'),
-                                tooltip: inlineChrome ? null : '在 osu! 中搜索',
-                                semanticLabel: inlineChrome
-                                    ? '在 osu! 中搜索'
-                                    : null,
-                                onPressed: osuBeatmapSearchUri(track) == null
-                                    ? null
-                                    : () => unawaited(
-                                        searchInOsu(context, track),
-                                      ),
-                                color: capsuleInk
-                                    ? null
-                                    : context.colors.onPlayer,
-                                icon: const Icon(Icons.search_rounded),
-                              ),
-                              _AddToPlaylistButton(state: state, track: track),
-                              _DownloadButton(state: state, track: track),
-                            ],
+                          ListenableBuilder(
+                            listenable: state.pluginManager,
+                            builder: (_, _) => WindowChromeActions(
+                              children: [
+                                if (state.pluginManager.pluginPages.any(
+                                  (page) => page.nowPlaying,
+                                ))
+                                  NowPlayingPluginButton(state: state),
+                                AccessibleIconButton(
+                                  key: const ValueKey('desktop-search-osu'),
+                                  tooltip: inlineChrome ? null : '在 osu! 中搜索',
+                                  semanticLabel: inlineChrome
+                                      ? '在 osu! 中搜索'
+                                      : null,
+                                  onPressed: osuBeatmapSearchUri(track) == null
+                                      ? null
+                                      : () => unawaited(
+                                          searchInOsu(context, track),
+                                        ),
+                                  color: capsuleInk
+                                      ? null
+                                      : context.colors.onPlayer,
+                                  icon: const Icon(Icons.search_rounded),
+                                ),
+                                _AddToPlaylistButton(
+                                  state: state,
+                                  track: track,
+                                ),
+                                _DownloadButton(state: state, track: track),
+                              ],
+                            ),
                           ),
                         ],
                       ),

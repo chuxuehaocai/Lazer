@@ -161,6 +161,31 @@ bool isSameEndpoint(IMMDeviceEnumerator *enumerator, const std::wstring &candida
     return candidate_id == default_id.get();
 }
 
+void appendAsioDrivers(LazerAudioDeviceCatalogT &catalog) {
+    HKEY drivers = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\ASIO", 0, KEY_READ, &drivers) != ERROR_SUCCESS)
+        return;
+    struct KeyCloser { HKEY key; ~KeyCloser() { RegCloseKey(key); } } closer{drivers};
+    for (DWORD index = 0;; ++index) {
+        wchar_t name[256]{};
+        DWORD length = 256;
+        if (RegEnumKeyExW(drivers, index, name, &length, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+            break;
+        wchar_t clsid[40]{};
+        DWORD bytes = sizeof(clsid);
+        CLSID id{};
+        if (RegGetValueW(drivers, name, L"CLSID", RRF_RT_REG_SZ, nullptr, clsid, &bytes) != ERROR_SUCCESS ||
+            clsid[0] != L'{' || FAILED(CLSIDFromString(clsid, &id))) continue;
+        CatalogEntry entry;
+        entry.endpoint_id = std::wstring(L"asio:") + name;
+        entry.identity_key = entry.endpoint_id;
+        entry.friendly_name = std::wstring(L"ASIO \u00b7 ") + name;
+        // Installed and selectable. The driver checks hardware availability at open.
+        entry.endpoint_state = DEVICE_STATE_ACTIVE;
+        catalog.entries.push_back(std::move(entry));
+    }
+}
+
 int32_t buildCatalog(LazerAudioDeviceCatalog *out_catalog) {
     if (out_catalog == nullptr) return LazerAudioErrorInvalidArgument;
     *out_catalog = nullptr;
@@ -170,20 +195,26 @@ int32_t buildCatalog(LazerAudioDeviceCatalog *out_catalog) {
 
     try {
         auto catalog = std::make_unique<LazerAudioDeviceCatalogT>();
+        const auto finish = [&](int32_t status) {
+            appendAsioDrivers(*catalog);
+            if (catalog->entries.empty() && status != LazerAudioOk) return status;
+            *out_catalog = catalog.release();
+            return int32_t{LazerAudioOk};
+        };
 
         ComPtr<IMMDeviceEnumerator> enumerator;
         HRESULT hr = CoCreateInstance(
             __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
             __uuidof(IMMDeviceEnumerator), reinterpret_cast<void **>(enumerator.put()));
-        if (FAILED(hr) || !enumerator) return LazerAudioErrorDevice;
+        if (FAILED(hr) || !enumerator) return finish(LazerAudioErrorDevice);
 
         ComPtr<IMMDeviceCollection> endpoints;
         hr = enumerator->EnumAudioEndpoints(eRender, DEVICE_STATEMASK_ALL, endpoints.put());
-        if (FAILED(hr) || !endpoints) return LazerAudioErrorDevice;
+        if (FAILED(hr) || !endpoints) return finish(LazerAudioErrorDevice);
 
         UINT endpoint_count = 0;
         hr = endpoints->GetCount(&endpoint_count);
-        if (FAILED(hr)) return LazerAudioErrorDevice;
+        if (FAILED(hr)) return finish(LazerAudioErrorDevice);
         catalog->entries.reserve(endpoint_count);
 
         for (UINT index = 0; index < endpoint_count; ++index) {
@@ -237,8 +268,7 @@ int32_t buildCatalog(LazerAudioDeviceCatalog *out_catalog) {
             catalog->entries.push_back(std::move(entry));
         }
 
-        *out_catalog = catalog.release();
-        return LazerAudioOk;
+        return finish(LazerAudioOk);
     } catch (const std::bad_alloc &) {
         return LazerAudioErrorNoMemory;
     } catch (...) {

@@ -1,4 +1,5 @@
 #include "android_uac2_output.h"
+#include "routed_audio_output.h"
 #include "android_uac2_iso_transport.h"
 
 #include <algorithm>
@@ -90,6 +91,12 @@ public:
         target_.channels = config.channel_count;
         target_.bitsPerSample = config.valid_bit_resolution;
         target_.containerBitsPerSample = config.subslot_size_bytes * 8;
+        target_.allowsPcmPadding = true;
+        if (request.bitPerfect && !target_.preservesIntegerPcm(source)) {
+            error = "USB endpoint cannot preserve the decoded source precision or layout";
+            close();
+            return LazerAudioErrorUnsupported;
+        }
         facts.target = target_;
         facts.engineFormat = {target_.sampleRate, target_.channels};
         facts.formatSelection = source.dsd ? LazerAudioFormatSelectionExclusiveCommonRateFallback
@@ -195,33 +202,9 @@ private:
     std::uint64_t submitted_ = 0;
 };
 
-class RoutedOutput final : public AudioOutput {
-public:
-    explicit RoutedOutput(std::unique_ptr<AudioOutput> system) : system_(std::move(system)), usb_(new UsbOutput), active_(system_.get()) {}
-    int32_t open(const AudioOutputRequest& request, const StreamDescription& source,
-        AudioOutputSession& facts, std::string& error, LogProxy* log) override {
-        close();
-        // Persistent/unresolved and malformed USB tokens also fail in USB; never fall back to AAudio.
-        active_ = request.deviceId.rfind("android-usb", 0) == 0 ? usb_.get() : system_.get();
-        return active_->open(request, source, facts, error, log);
-    }
-    void close() override { active_->close(); }
-    int32_t start(std::string& e) override { return active_->start(e); }
-    int32_t stop(std::string& e) override { return active_->stop(e); }
-    int32_t reset(std::string& e) override { return active_->reset(e); }
-    OutputWaitResult waitForReady(int32_t t, std::string& e) override { return active_->waitForReady(t, e); }
-    int32_t writableFrames(std::string& e) override { return active_->writableFrames(e); }
-    int32_t queuedFrames(std::string& e) override { return active_->queuedFrames(e); }
-    OutputDrainResult drain(std::string& e) override { return active_->drain(e); }
-    int32_t write(const std::uint8_t* b, int32_t n, std::string& e) override { return active_->write(b, n, e); }
-    bool isOpen() const noexcept override { return active_->isOpen(); }
-private:
-    std::unique_ptr<AudioOutput> system_, usb_;
-    AudioOutput* active_;
-};
 } // namespace
 std::unique_ptr<AudioOutput> createAndroidUsbAudioOutput() { return std::make_unique<UsbOutput>(); }
 std::unique_ptr<AudioOutput> routeAndroidAudioOutput(std::unique_ptr<AudioOutput> system) {
-    return std::make_unique<RoutedOutput>(std::move(system));
+    return std::make_unique<RoutedAudioOutput>("android-usb", std::move(system), createAndroidUsbAudioOutput());
 }
 } // namespace lazer::audio

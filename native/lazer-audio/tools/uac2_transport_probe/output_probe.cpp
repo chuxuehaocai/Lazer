@@ -53,7 +53,7 @@ public:
     bool isOpen() const noexcept override { return false; }
 private: int& opens_;
 };
-void SuccessfulOutput(int rate, int bits, int bytes) {
+void SuccessfulOutput(int rate, int bits, int bytes, int sourceBits = 0) {
     ResetFakeLibusbState();
     SetFakeStreamingFormat(static_cast<std::uint8_t>(bytes), static_cast<std::uint8_t>(bits));
     DummyFd fd;
@@ -61,7 +61,9 @@ void SuccessfulOutput(int rate, int bits, int bytes) {
     AudioOutputRequest request;
     request.deviceId = "android-usb-fd:" + std::to_string(fd.fd);
     StreamDescription source;
-    source.sampleRate = rate; source.channels = 2; source.bitsPerSample = bits;
+    source.sampleRate = rate; source.channels = 2; source.bitsPerSample = sourceBits ? sourceBits : bits;
+    source.lossless = source.integerPcm = source.decoderFormatMatchesStream = source.canonicalChannelLayout = true;
+    request.bitPerfect = true;
     request.desired.sampleRate = rate;
     request.desired.channels = source.channels;
     AudioOutputSession facts;
@@ -69,6 +71,7 @@ void SuccessfulOutput(int rate, int bits, int bytes) {
     Check(output->open(request, source, facts, error, nullptr) == LazerAudioOk, error.c_str());
     Check(facts.exclusive && facts.target.sampleRate == rate && facts.target.bitsPerSample == bits &&
         facts.target.containerBitsPerSample == bytes * 8, "negotiated PCM facts are inaccurate");
+    Check(facts.target.preservesIntegerPcm(source), "exact source precision was lost");
     Check(ClaimedInterfaceCount() == 2 && ClockSetCount() == 1 && StreamingAlternate() == 1,
         "output opened without claiming interfaces, setting clock, or setting alternate");
     std::vector<std::uint8_t> pcm(256 * 2 * bytes);
@@ -183,6 +186,10 @@ int main() {
         SuccessfulOutput(48000, 24, 3);
         SuccessfulOutput(96000, 24, 4);
         SuccessfulOutput(192000, 32, 4);
+        SuccessfulOutput(44100, 16, 3);
+        SuccessfulOutput(48000, 16, 4);
+        SuccessfulOutput(96000, 24, 4, 16);
+        SuccessfulOutput(192000, 32, 4, 24);
         ConvertedDsd();
         Rejections();
         std::cout << "USB output: exact PCM bytes, clock verification, ownership, pause/flush, rejection and routing passed\n";

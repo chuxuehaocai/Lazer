@@ -43,6 +43,7 @@ import '../widgets/playlist_picker_dialog.dart';
 import '../widgets/song_comments_view.dart';
 import '../widgets/window_chrome.dart';
 import 'desktop_now_playing.dart';
+import '../ui/plugin_settings.dart';
 import 'artwork_lyrics_layout.dart';
 import '../theme/font_preferences.dart';
 import 'osu_search.dart';
@@ -1027,6 +1028,7 @@ class _NowPlayingPageState extends State<NowPlayingPage>
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
           ),
+        NowPlayingPluginButton(state: widget.state),
         AccessibleIconButton(
           key: const ValueKey('now-playing-more'),
           tooltip: '更多',

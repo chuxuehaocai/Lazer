@@ -1,4 +1,6 @@
 {
+  "允许插件访问服务器？": "Allow this plugin to access the server?",
+  "授权仅对本次插件运行有效。": "Access expires when the plugin stops.",
   "断点与调用栈": "Breakpoints and call stack",
   "断点行号": "Breakpoint line",
   "添加断点": "Add breakpoint",
@@ -1525,6 +1527,7 @@
   "使用 DoP 载波输出 DSD": "Sends DSD over a DoP carrier",
   "使用 ALSA 原生 DSD 格式": "Uses native ALSA DSD formats",
   "当前平台不支持原生 DSD": "Native DSD is not supported on this platform",
+  "ASIO 直连驱动，其他应用能否同时播放取决于驱动。": "ASIO connects directly to the driver. The driver controls whether other apps can play at the same time.",
   "使用设备独占输出": "Use exclusive device output",
   "USB DAC 未连接；连接后可使用直通输出": "USB DAC disconnected; connect one to use direct output",
   "USB DAC 直通；首次使用需要授权": "USB DAC direct output; permission is required on first use",

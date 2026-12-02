@@ -596,6 +596,10 @@ class HifiSettings {
   bool get hasOutputSelection =>
       outputToken != null && outputToken!.trim().isNotEmpty;
 
+  bool get isAsioOutput => outputToken?.startsWith('asio:') ?? false;
+  bool get deviceRequiresExclusive =>
+      isAsioOutput || (outputToken?.startsWith('android-usb:') ?? false);
+
   final bool exclusiveMode;
   final bool bitPerfect;
 
@@ -729,7 +733,7 @@ class HifiSettings {
   /// meaningful for DSD sources; the engine validates the rest.
   LazerOutputRequest toOutputRequest() => LazerOutputRequest(
     token: hasOutputSelection ? outputToken : null,
-    exclusive: exclusiveMode,
+    exclusive: deviceRequiresExclusive || exclusiveMode,
     bitPerfect: bitPerfect,
     dsdOutputMode: dsdOutputMode,
     bufferMillis: buffer.millis,

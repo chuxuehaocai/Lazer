@@ -146,6 +146,7 @@ set(LAZER_AUDIO_PLATFORM_SOURCES "")
 set(LAZER_AUDIO_PLATFORM_LIBRARIES "")
 if(WIN32)
     list(APPEND LAZER_AUDIO_PLATFORM_SOURCES
+        src/output_asio.cpp
         src/output_wasapi.cpp
         src/wasapi_pcm_format_policy.cpp
         src/device_catalog_wasapi.cpp
@@ -255,6 +256,9 @@ endif()
 
 # Offline decode/render self test, built on demand with -DLAZER_AUDIO_BUILD_PROBE=ON.
 if(LAZER_AUDIO_BUILD_PROBE)
+    if(WIN32)
+        add_subdirectory(tools/asio_output_probe)
+    endif()
     add_subdirectory(tools/alsa_route_probe)
     add_subdirectory(tools/resource_policy_probe)
     # Exercise the complete native playback session without a physical endpoint. The test links the

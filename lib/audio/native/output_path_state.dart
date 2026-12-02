@@ -64,7 +64,8 @@ class OutputPathState {
   /// The float DSP/volume chain is on the signal path.
   final bool dspActive;
 
-  /// The session runs the source's own sample rate, channel count and depth.
+  /// The source rate, channels and integer precision are preserved. A wider
+  /// ASIO or UAC2 sample word may contain additional zero padding.
   final bool formatMatchesSource;
 
   final int actualSampleRate;

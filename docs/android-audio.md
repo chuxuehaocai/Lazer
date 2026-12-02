@@ -47,7 +47,9 @@ avoid callbacks using freed memory.
 
 Supported devices must expose USB Audio Class 2, Type-I signed integer PCM,
 mono or stereo, a directly referenced Clock Source, and full/high-speed USB 2.0.
-Formats are 16-in-16, 24-in-24, 24-in-32 and 32-in-32. For PCM sources the chosen
+The backend accepts 16 valid bits in 2–4 bytes, 24 valid bits in 3–4 bytes, and
+32 valid bits in 4 bytes. Strict PCM can also use a higher-precision integer
+alternate by padding the source with zero low bits. For PCM sources the chosen
 rate is the source rate (8–768 kHz, subject to the DAC and endpoint bandwidth);
 the backend will not choose a substitute rate. Conflicting explicit PCM target
 rates, channels, precision or container widths fail instead of being ignored.

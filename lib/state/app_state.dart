@@ -47,6 +47,7 @@ import '../gateway/gateway.dart';
 import '../lyrics/imported_lyrics_store.dart';
 import '../lyrics/spacing.dart';
 import '../listening/listening_statistics.dart';
+import '../listening/play_reporter.dart';
 import '../updates/release_version.dart';
 import '../updates/update_checker.dart';
 import '../updates/update_flow.dart';
@@ -556,7 +557,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _sleepTimerDeadline = null;
     final action = _sleepTimerAction;
     _finishListening();
-    _finishPlaySession();
+    _playReporter.endSession();
     ++_generation;
     _playing = false;
     _realActive = false;
@@ -2717,7 +2718,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     try {
       // Push anything queued offline before reading the record back, so the
       // counts the library shows include this device's latest plays.
-      await _flushPlayUploads(force: true);
+      await _playReporter.flush(force: true);
       if (!stillCurrent()) return;
       final List<TrackPlayStat> loaded = await catalog.playStats(
         uid,
@@ -3299,7 +3300,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       skippedUpdateVersion = prefs.getString('lazer_skipped_update');
       updateCheckedAt = prefs.getInt('lazer_update_checked_at') ?? 0;
       ghProxyEnabled = prefs.getBool('lazer_update_gh_proxy') ?? ghProxyEnabled;
-      _restorePlayUploads(prefs);
+      _playReporter.restore(prefs);
       catalog.devicePlaylists.restore(prefs);
     } catch (_) {}
     // Apply interaction preferences before session and catalogue requests.
@@ -3438,7 +3439,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       await _musicPlatforms.restore();
       if (_presentationDisposed) return;
       _completePlaybackCatalogRestore();
-      if (signedIn) unawaited(_flushPlayUploads());
+      if (signedIn) unawaited(_playReporter.flush());
       unawaited(_refreshMissingArtwork());
       await refreshHome();
     } finally {
@@ -4414,20 +4415,16 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   int _generation = 0;
   int trackChangeDirection = 1;
 
-  /// The current play-report session.
-  ///
-  /// A play is uploaded once, when the session ends (track change, stop or
-  /// completion), and only if it was listened to for the qualification time.
-  /// [played] is measured from position deltas, so buffering pauses and seeks
-  /// never inflate the listening time.
-  Track? _playSessionTrack;
-  Duration _playSessionTime = Duration.zero;
-  Duration _playSessionPosition = Duration.zero;
-  bool _playSessionQualified = false;
-  bool _playSessionSent = false;
-  final List<_PlayReport> _playUploads = <_PlayReport>[];
-  bool _playUploadInFlight = false;
-  Timer? _playFlushTimer;
+  late final _playReporter = PlayReporter(
+    catalog.connections,
+    isResolving: () => _streamResolves > 0,
+    onSubmission: (owner) async {
+      if (identical(owner, catalog.activeGateway)) {
+        await catalog.invalidatePlayStats(_user.userId);
+        _playStatsUid = null;
+      }
+    },
+  );
 
   /// Stream resolves currently queued on the plugin.
   ///
@@ -4822,7 +4819,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _finishListening(
       manualTarget: tracks[startIndex.clamp(0, tracks.length - 1)],
     );
-    _finishPlaySession();
+    _playReporter.endSession();
     trackChangeDirection = 1;
     _queue = List<Track>.of(tracks);
     _shuffleOrder.reset();
@@ -4912,10 +4909,9 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _playing = false;
     _ticker?.cancel();
     if (_realActive) unawaited(audioEngine!.pause());
-    _flushQualifiedSession();
     // Pausing is a settled moment: nothing is competing for the plugin lane, so
     // the queue that just grew can be drained now instead of on a later tick.
-    unawaited(_flushPlayUploads(force: true));
+    unawaited(_playReporter.flush(force: true));
     _schedulePlaybackSnapshot(immediate: true);
     notifyListeners();
   }
@@ -4940,7 +4936,6 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     // The engine's queue went with the output; the next open builds a fresh one.
     _clearQueuedNext();
     _queueId = null;
-    _flushQualifiedSession();
     notifyListeners();
     final AudioEngine? engine = audioEngine;
     if (engine != null) await engine.stop();
@@ -4965,7 +4960,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _resumeAfterRestore = false;
     _clearSleepTimer(notify: false);
     _finishListening();
-    _finishPlaySession();
+    _playReporter.endSession();
     ++_generation;
     _playing = false;
     _realActive = false;
@@ -4985,7 +4980,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     AppLog.shared.event('playback', 'next', {'queue_index': _queueIndex});
     if (_queue.isEmpty) return;
     _unavailableSkipCount = 0;
-    _finishPlaySession();
+    _playReporter.endSession();
     if (_station != null && _queueIndex >= _queue.length - 1) {
       unawaited(_advanceStationFromTail());
       return;
@@ -5013,7 +5008,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     } else {
       _finishListening(manualTarget: _queue[target]);
     }
-    _finishPlaySession();
+    _playReporter.endSession();
     playbackError = null;
     // Classic transport behavior: >3s in, "previous" restarts the track.
     if (restart) {
@@ -5065,7 +5060,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     if (_queue.isEmpty) return;
     _shuffleOrder.visit(index);
     _finishListening();
-    _finishPlaySession();
+    _playReporter.endSession();
     trackChangeDirection = direction;
     playbackError = null;
     _queueIndex = index.clamp(0, _queue.length - 1);
@@ -5432,7 +5427,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _resumeAudioResources();
     _shuffleOrder.visit(index);
     _finishListening(manualTarget: _queue[index]);
-    _finishPlaySession();
+    _playReporter.endSession();
     trackChangeDirection = index < _queueIndex ? -1 : 1;
     playbackError = null;
     _queueIndex = index;
@@ -5564,7 +5559,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       }
     } finally {
       _streamResolves--;
-      if (_streamResolves == 0 && _playUploads.isNotEmpty) _schedulePlayFlush();
+      if (_streamResolves == 0) _playReporter.scheduleFlush();
     }
   }
 
@@ -5685,6 +5680,13 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _clearQueuedNext();
     // A seek that was still being applied belonged to the previous source.
     _clearOptimisticSeek();
+    if (hifiSettings.preferNativeEngine &&
+        hifiSettings.deviceRequiresExclusive &&
+        hifiSettings.bitPerfect &&
+        hifi?.nativeAvailable == false) {
+      _failPlayback('原生音频引擎不可用');
+      return;
+    }
     final checked = check != _SourceCheck.none;
     bool stillCurrent() =>
         generation == _generation &&
@@ -6379,7 +6381,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   /// Everything the load path would have done still has to happen (index,
   /// persistence, lyrics, artwork), only the audio is already playing.
   void _onEngineAdvanced(int _) {
-    _finishPlaySession();
+    _playReporter.endSession();
     final int? target = _queuedNextIndex;
     if (!_realActive || !_playing || target == null) return;
     // The engine reports which URL it crossed into. It must be the URL this app
@@ -7070,7 +7072,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
         _deviceRetries < maxDeviceRetries) {
       final Duration resumeAt = precisePosition;
       _deviceRetries++;
-      _finishPlaySession();
+      _playReporter.endSession();
       _realActive = false;
       _clearQueuedNext();
       playbackError = null;
@@ -7097,7 +7099,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
         _streamRetries < maxStreamRetries) {
       final resumeAt = precisePosition;
       _streamRetries++;
-      _finishPlaySession();
+      _playReporter.endSession();
       _realActive = false;
       _clearQueuedNext();
       playbackError = null;
@@ -7222,7 +7224,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   }
 
   void _onEngineCompleted() {
-    _finishPlaySession();
+    _playReporter.endSession();
     if (!_realActive || !_playing) return;
     _finishListening(completed: true);
     // Consume the terminal state before seeking/loading; some backends emit
@@ -7329,7 +7331,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       _position = position;
       _schedulePlaybackSnapshot();
       _sampleListening();
-      _trackPlaySession(t);
+      _playReporter.sample(t, _position);
       // A native duration/position is a second completion signal for backends
       // that omit the terminal processing-state event. Never use metadata or
       // an estimated clock here: unavailable/buffering songs must not advance.
@@ -7381,214 +7383,6 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _pendingListeningSeek = null;
     if (manualTarget != null) listeningStatistics.recordSkipTo(manualTarget);
     listeningStatistics.end();
-  }
-
-  /// Accumulates how much of [track] was actually heard.
-  ///
-  /// Position deltas are used instead of wall-clock time: a buffering stall
-  /// reports the same position and a seek jumps by minutes, neither of which
-  /// should count as listening. A delta above five seconds is treated as a
-  /// seek and ignored for that tick.
-  void _trackPlaySession(Track track) {
-    if (_playSessionTrack?.id != track.id) {
-      _finishPlaySession();
-      _playSessionTrack = track;
-      _playSessionTime = Duration.zero;
-      _playSessionPosition = _position;
-      _playSessionQualified = false;
-      _playSessionSent = false;
-      _reportPlayStart(track);
-      return;
-    }
-    final Duration delta = _position - _playSessionPosition;
-    _playSessionPosition = _position;
-    if (delta <= Duration.zero || delta > const Duration(seconds: 5)) return;
-    _playSessionTime += delta;
-    if (!_playSessionQualified && _playSessionTime >= _qualifyTime(track)) {
-      _playSessionQualified = true;
-      // The official player reports the play as soon as it has been heard,
-      // not when the listener pauses or changes track. Waiting for a boundary
-      // meant the song on screen never reached 听歌排行 and a force-close lost
-      // the report entirely.
-      _flushQualifiedSession();
-    }
-  }
-
-  void _reportPlayStart(Track track) {
-    unawaited(_musicPlatforms.report(track, Duration.zero, false));
-  }
-
-  /// The official play record qualifies a play after half the song, capped at
-  /// 30 seconds. A new play starts counting immediately for very short tracks.
-  Duration _qualifyTime(Track track) {
-    final Duration half = track.duration ~/ 2;
-    if (half <= Duration.zero) return const Duration(seconds: 30);
-    return half < const Duration(seconds: 30)
-        ? half
-        : const Duration(seconds: 30);
-  }
-
-  void _finishPlaySession() {
-    _flushQualifiedSession();
-    _playSessionTrack = null;
-    _playSessionTime = Duration.zero;
-    _playSessionPosition = Duration.zero;
-    _playSessionQualified = false;
-    _playSessionSent = false;
-  }
-
-  /// Sends a qualified play without ending the session.
-  ///
-  /// A pause is a natural upload boundary, but resuming the same song must not
-  /// count as a second play; the sent flag lives until the track changes.
-  void _flushQualifiedSession() {
-    final Track? track = _playSessionTrack;
-    if (track == null || !_playSessionQualified || _playSessionSent) return;
-    _playSessionSent = true;
-    unawaited(_musicPlatforms.report(track, _playSessionTime, true));
-  }
-
-  void _enqueuePlay(_PlayReport report) {
-    if (_playUploads.length >= 50) _playUploads.removeAt(0);
-    _playUploads.add(report);
-    unawaited(_persistPlayUploads());
-    _schedulePlayFlush();
-  }
-
-  /// Uploads reports once the queue has had a moment to settle.
-  ///
-  /// Reporting used to fire the instant the track changed, which put the
-  /// previous song's scrobble in front of the next song's resolve on the
-  /// plugin's single call lane — a slow upload host then delayed the song the
-  /// listener had just picked. A short delay keeps their action first and still
-  /// uploads promptly.
-  void _schedulePlayFlush() {
-    _playFlushTimer?.cancel();
-    _playFlushTimer = Timer(const Duration(seconds: 5), () {
-      _playFlushTimer = null;
-      unawaited(_flushPlayUploads());
-    });
-  }
-
-  /// Restores plays that qualified while the app was offline or closing, so a
-  /// crash or a normal exit never loses listening time the account earned.
-  void _restorePlayUploads(SharedPreferences prefs) {
-    final String? raw = prefs.getString('lazer_play_uploads');
-    if (raw == null || raw.isEmpty) return;
-    try {
-      final dynamic decoded = jsonDecode(raw);
-      if (decoded is! List) return;
-      for (final dynamic row in decoded) {
-        if (row is! Map<String, dynamic>) continue;
-        final songId = row['songId'];
-        final account = row['account'];
-        if (songId is! String ||
-            account is! String ||
-            MusicId.tryParse(songId) == null) {
-          continue;
-        }
-        final seconds = (row['seconds'] as num?)?.toInt() ?? 0;
-        _playUploads.add(
-          _PlayReport(
-            songId: songId,
-            account: account,
-            kind: row['kind'] == 'start'
-                ? _PlayLogKind.start
-                : _PlayLogKind.play,
-            seconds: seconds,
-          ),
-        );
-      }
-
-      while (_playUploads.length > 50) {
-        _playUploads.removeAt(0);
-      }
-    } catch (_) {
-      // A corrupt queue must not prevent startup; it is disposable data.
-    }
-  }
-
-  Future<void> _persistPlayUploads() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        'lazer_play_uploads',
-        jsonEncode(<Map<String, Object?>>[
-          for (final report in _playUploads)
-            <String, Object?>{
-              'songId': report.songId,
-              'account': report.account,
-              'kind': report.kind == _PlayLogKind.start ? 'start' : 'play',
-              'seconds': report.seconds,
-            },
-        ]),
-      );
-    } catch (_) {}
-  }
-
-  /// Drains the upload queue. A failed request stays in the queue and is retried
-  /// on the next track boundary or the next library refresh, so an offline
-  /// spell does not silently lose plays.
-  ///
-  /// [force] is for a caller that must show counts including this device's
-  /// plays; it uploads even while a resolve is queued on the plugin.
-  Future<void> _flushPlayUploads({bool force = false}) async {
-    _playFlushTimer?.cancel();
-    _playFlushTimer = null;
-    if (_playUploadInFlight) return;
-    if (_streamResolves > 0 && !force) {
-      // A resolve is waiting on the plugin right now. Uploading first would make
-      // the listener wait on a report they cannot see, so try again after it.
-      _schedulePlayFlush();
-      return;
-    }
-    _playUploadInFlight = true;
-    var changed = false;
-    try {
-      for (final report in List<_PlayReport>.of(_playUploads)) {
-        if (_streamResolves > 0 && !force) {
-          // A resolve was requested while this batch was uploading. Stop after
-          // the report in flight rather than make the listener wait through the
-          // rest of the backlog.
-          _schedulePlayFlush();
-          break;
-        }
-        try {
-          final id = MusicId.tryParse(report.songId);
-          if (id == null) {
-            _playUploads.remove(report);
-            changed = true;
-            continue;
-          }
-          final owner = catalog.connections.resolve(id);
-          if (owner.user == null || owner.cacheNamespace != report.account) {
-            continue;
-          }
-          if (!owner.supports(MusicCapability.scrobble)) {
-            _playUploads.remove(report);
-            changed = true;
-            continue;
-          }
-          await owner.scrobble(
-            id,
-            played: Duration(seconds: report.seconds),
-            submission: report.kind == _PlayLogKind.play,
-          );
-          _playUploads.remove(report);
-          changed = true;
-          if (report.kind == _PlayLogKind.play &&
-              identical(owner, catalog.activeGateway)) {
-            await catalog.invalidatePlayStats(_user.userId);
-            _playStatsUid = null;
-          }
-        } catch (_) {
-          // Keep a failed account's report without blocking other platforms.
-        }
-      }
-    } finally {
-      _playUploadInFlight = false;
-      if (changed) unawaited(_persistPlayUploads());
-    }
   }
 
   void _savePlayMode() {
@@ -7647,7 +7441,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _closeRitsu();
     _sleepTimer?.cancel();
     _playbackSnapshotTimer?.cancel();
-    _playFlushTimer?.cancel();
+    _playReporter.dispose();
     _developerConsole?.dispose();
     _sampleListening();
     removeListener(_updateSystemWidget);
@@ -7712,22 +7506,6 @@ enum PlaylistCreationMode { ask, singlePlatform, crossPlatform }
 enum LoopMode { off, all, one }
 
 enum _SourceCheck { none, restore, rejected }
-
-/// One queued upload for the account's play record.
-enum _PlayLogKind { start, play }
-
-class _PlayReport {
-  const _PlayReport({
-    required this.songId,
-    required this.kind,
-    this.seconds = 0,
-    required this.account,
-  });
-
-  final String songId, account;
-  final _PlayLogKind kind;
-  final int seconds;
-}
 
 /// Transport heartbeat lane. `notifyListeners()` is @protected, so this thin
 /// subclass exposes [pulse] for position and buffer updates that must not

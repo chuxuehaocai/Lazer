@@ -6,6 +6,13 @@ The works listed below keep their own copyright and licensing terms. A notice
 here does not grant permission to redistribute material whose copyright holder
 has not granted that permission.
 
+## Windows ASIO output
+
+The Windows audio engine uses the driver interface headers from cwASIO,
+copyright 2024 Stefan Heinzmann, under the MIT license.
+[Source revision](https://github.com/s13n/cwASIO/tree/a7f1080f3b38df6cd750ffc042f883a24d17ad5d)
+and [license](native/lazer-audio/third_party/cwasio/LICENSE).
+
 ## Embedded plugin console
 
 Lazer includes webview_core 1.1.0, copyright 2026 Infradise Inc., under the

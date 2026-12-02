@@ -22,6 +22,7 @@ import '../ui/layout_system.dart';
 import 'lua_plugin_runtime.dart';
 import 'lua_theme_engine.dart';
 import 'plugin_manifest.dart';
+
 import 'wasm_console.dart';
 import 'wasm_console_io.dart';
 import 'plugin_page_navigation.dart';
@@ -556,7 +557,8 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       throw const PluginException('插件页面控件值无效。');
     }
     final elements = [...page.elements];
-    elements[elementIndex] = element.copyWithValue(value);
+    elements[elementIndex] = element.type == LuaPluginPageElementType.secretField || element.type == LuaPluginPageElementType.qrInput
+        ? element : element.copyWithValue(value);
     _beginNotificationBatch();
     try {
       plugin.pages[pageIndex] = page.copyWithElements(elements);
@@ -609,9 +611,10 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
                 }
               }
             }
-          } else if (disabled) {
-            // Never run a disabled plugin during restore.
-            await _readWasmEntry(item, manifest);
+          } else {
+            plugin.networkGranted = manifest.domains.isNotEmpty &&
+                await File(p.join(item.path, '.network-enabled')).exists();
+            if (disabled) await _readWasmEntry(item, manifest);
           }
           _plugins.add(plugin);
           if (!disabled) await _start(plugin);
@@ -623,6 +626,21 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       // Plugin storage may be unavailable in a sandboxed test or web build.
     }
     _notify();
+  }
+
+  Future<Uint8List> readPageModule(InstalledPlugin plugin) async {
+    if (!plugin.enabled ||
+        plugin.runtime == null ||
+        !_plugins.contains(plugin) ||
+        !plugin.manifest.supportsCanvas) {
+      throw StateError('Plugin page is inactive');
+    }
+    final directory = Directory(p.join((await root).path, plugin.manifest.id));
+    return _readWasmEntry(
+      directory,
+      plugin.manifest,
+      fileName: wasmPageModuleName,
+    );
   }
 
   Future<WasmConsoleSession> openConsole(InstalledPlugin plugin, String language) async {
@@ -656,8 +674,9 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
 
   static Future<Uint8List> _readWasmEntry(
     Directory directory,
-    PluginManifest manifest,
-  ) async {
+    PluginManifest manifest, {
+    String? fileName,
+  }) async {
     // Walk without following links, including links in a nested entry's path.
     if (await FileSystemEntity.type(directory.path, followLinks: false) !=
         FileSystemEntityType.directory) {
@@ -683,7 +702,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
           total > maxPluginUnpackedBytes) {
         throw const FormatException('插件解压后体积过大。');
       }
-      if (name == manifest.entry) module = await _readInstalledFile(file);
+      if (name == (fileName ?? manifest.entry)) module = await _readInstalledFile(file);
     }
     if (manifest.consoleImage != null && !hasImage) throw const FormatException('Missing console image');
     if (module == null) throw const FormatException('缺少插件入口。');
@@ -885,6 +904,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       await runtime.start();
       final description = await describePluginRuntime(runtime, plugin.manifest.runtime);
       plugin.console = WasmConsoleSpec.parse(plugin.manifest, description);
+      LuaPluginPageEditor.registerDescription(plugin.manifest, description, plugin.pages);
       final skin = await LuaThemeEngine.load(runtime, description);
       plugin.theme = skin?.theme;
       plugin.layout = skin?.layout;
@@ -1446,7 +1466,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   Future<void> setNetworkPermission(String id, bool granted) async {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
-    plugin.manifest.checkHostGrant(granted);
+    if (plugin.manifest.domains.isEmpty) plugin.manifest.checkHostGrant(granted);
     if (plugin.networkGranted == granted) return;
     // A user action owns the plugin: no restart may overwrite it, and any VM
     // this call starts begins with a full restart budget.

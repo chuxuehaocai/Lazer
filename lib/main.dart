@@ -752,6 +752,13 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
     String permission,
   ) {
     final manifest = plugin.manifest;
+    if (permission.startsWith('endpoint:')) {
+      final duration = context.tr('授权仅对本次插件运行有效。');
+      return (
+        context.tr('允许插件访问服务器？'),
+        '${manifest.name}\n\n${permission.substring(9)}\n\n$duration',
+      );
+    }
     switch (permission) {
       case 'data.native_audio':
         return (

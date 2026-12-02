@@ -142,6 +142,7 @@ struct Capture {
     int openCount = 0;
     bool sessionActive = false;
     bool failNextOpen = false;
+    int outputBits = 0;
     bool holdOpen = false;
     bool openEntered = false;
     bool releaseOpen = false;
@@ -190,8 +191,13 @@ public:
         session.target.sampleRate = rate;
         session.target.channels = source.channels;
         session.target.bitsPerSample = source.bitsPerSample;
-        session.target.containerBitsPerSample = source.bitsPerSample;
+        if (capture_->outputBits) {
+            session.target.bitsPerSample = capture_->outputBits;
+            session.target.allowsPcmPadding = true;
+        }
+        session.target.containerBitsPerSample = session.target.bitsPerSample;
         session.engineFormat = {rate, source.channels};
+        periodDuration_ = std::chrono::microseconds(1'000'000LL * kPeriodFrames / rate);
         session.formatSelection = rate == source.sampleRate
             ? LazerAudioFormatSelectionExclusiveSource
             : LazerAudioFormatSelectionExclusiveCommonRateFallback;
@@ -227,7 +233,9 @@ public:
     int32_t reset(std::string &) override { return LazerAudioOk; }
 
     OutputWaitResult waitForReady(int32_t, std::string &) override {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        // A byte-equality test should consume at the negotiated clock. Running
+        // the fake endpoint 12x faster can insert underrun silence on a busy host.
+        std::this_thread::sleep_for(periodDuration_);
         return OutputWaitResult::Ready;
     }
     int32_t writableFrames(std::string &) override { return kPeriodFrames; }
@@ -246,12 +254,13 @@ public:
     }
 
     [[nodiscard]] bool isOpen() const noexcept override { return open_; }
-    [[nodiscard]] bool strictDirectOutputRequests() const noexcept override { return transparentUsb_; }
+    [[nodiscard]] bool strictDirectOutputRequests(std::wstring_view) const noexcept override { return transparentUsb_; }
 
 private:
     std::shared_ptr<Capture> capture_;
     int32_t forcedSampleRate_ = 0;
     int32_t bytesPerFrame_ = 0;
+    std::chrono::microseconds periodDuration_{1};
     bool transparentUsb_ = false;
     bool hardwareExclusive_ = true;
     bool open_ = false;
@@ -276,18 +285,22 @@ struct CapturedSession {
 /* Opens the same source once with the given device policy and reports what the engine claimed. */
 bool runSession(int32_t forcedSampleRate, bool bitPerfect, double dspPreampDb,
     int32_t expectedSetDspResult, CapturedSession &out, std::string &failure,
-    bool transparentUsb = false, int32_t bits = 16) {
+    bool transparentUsb = false, int32_t bits = 16, int32_t outputBits = 0) {
     constexpr int32_t sampleRate = 44'100;
     MemoryReader source(makePcmWave(kSourceFrames, sampleRate, bits));
     LazerAudioReader reader = asReader(source);
     auto capture = std::make_shared<Capture>();
+    capture->outputBits = outputBits;
 
     LazerAudioEngineConfig config{};
     config.abi_version = LAZER_AUDIO_ABI_VERSION;
     config.struct_size = sizeof(config);
     config.device.exclusive = transparentUsb ? 0 : 1;
     config.device.bit_perfect = bitPerfect ? 1 : 0;
-    config.device.buffer_millis = 60;
+    // The padding and USB cases compare entire wire payloads. Predecode those
+    // short fixtures so scheduler delays cannot insert silence into the result.
+    // The other cases retain a small ring and exercise producer refills.
+    config.device.buffer_millis = outputBits || transparentUsb ? 500 : 60;
     config.events.on_event = onEvent;
     config.events.context = capture.get();
 
@@ -334,6 +347,18 @@ bool runSession(int32_t forcedSampleRate, bool bitPerfect, double dspPreampDb,
     }
 
     engine->streamInfo(out.info);
+    LazerAudioSnapshot snapshot{};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    do {
+        engine->snapshot(snapshot);
+        if (snapshot.ring_fill_frames >= std::min(snapshot.ring_capacity_frames, kSourceFrames)) break;
+        if (std::chrono::steady_clock::now() >= deadline) {
+            failure = "decoder did not prefill the capture";
+            engine->destroy();
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (true);
     if (engine->play() != LazerAudioOk || !waitForEnded(capture, std::chrono::seconds(10))) {
         failure = "playback did not reach Ended";
         engine->destroy();
@@ -363,6 +388,36 @@ bool derivedBitPerfect(const LazerAudioStreamInfo &info) {
 std::vector<uint8_t> sourceBytes(int32_t frames, int32_t sampleRate, int32_t bits) {
     const std::vector<uint8_t> wave = makePcmWave(frames, sampleRate, bits);
     return std::vector<uint8_t>(wave.begin() + 44, wave.end());
+}
+
+bool runPaddedPcmCases() {
+    for (auto [inputBits, outputBits] : {std::pair{16, 24}, std::pair{16, 32}, std::pair{24, 32}}) {
+        CapturedSession session;
+        std::string failure;
+        if (!runSession(0, true, 0, LazerAudioOk, session, failure, false, inputBits, outputBits)) {
+            std::cerr << "FAIL: padded PCM open: " << failure << '\n';
+            return false;
+        }
+        auto source = sourceBytes(kSourceFrames, 44100, inputBits);
+        std::vector<uint8_t> expected;
+        for (size_t i = 0; i < source.size(); i += inputBits / 8) {
+            expected.insert(expected.end(), (outputBits - inputBits) / 8, 0);
+            expected.insert(expected.end(), source.begin() + i, source.begin() + i + inputBits / 8);
+        }
+        if (session.bytes != expected || !derivedBitPerfect(session.info) ||
+            session.info.output_bits_per_sample != outputBits || session.info.source_bits_per_sample != inputBits) {
+            const auto mismatch = std::mismatch(session.bytes.begin(), session.bytes.end(),
+                expected.begin(), expected.end());
+            std::cerr << "FAIL: " << inputBits << " to " << outputBits << " bit PCM, captured "
+                << session.bytes.size() << " of " << expected.size() << " bytes, first difference "
+                << (mismatch.first - session.bytes.begin()) << ", reported source/output "
+                << session.info.source_bits_per_sample << "/" << session.info.output_bits_per_sample
+                << ", bit-perfect=" << session.info.bit_perfect_active << '\n';
+            return false;
+        }
+    }
+    std::cout << "PASS: 16 to 24/32 and 24 to 32 preserve all source bits and only pad with zeros\n";
+    return true;
 }
 
 /* Case 1: exclusive + bit-perfect + the source's own format => the device receives the source bytes,
@@ -482,11 +537,14 @@ bool runTransparentUsbCase() {
             std::cerr << "FAIL: USB direct PCM " << bits << ": " << failure << '\n';
             return false;
         }
-        if (session.bytes != sourceBytes(kSourceFrames, 44'100, bits) ||
+        const auto expected = sourceBytes(kSourceFrames, 44'100, bits);
+        if (session.bytes != expected ||
             session.info.output_exclusive != 0 || session.info.output_dsp_active != 0 ||
             session.info.bit_perfect_active != 1 || !derivedBitPerfect(session.info) ||
             session.info.output_format_selection != LazerAudioFormatSelectionIosUsbPcm) {
-            std::cerr << "FAIL: USB PCM failed byte-exact / non-exclusive reporting contract\n";
+            std::cerr << "FAIL: USB " << bits << "-bit PCM, captured " << session.bytes.size()
+                << " of " << expected.size() << " bytes, exclusive=" << session.info.output_exclusive
+                << ", bit-perfect=" << session.info.bit_perfect_active << '\n';
             return false;
         }
     }
@@ -628,7 +686,7 @@ std::unique_ptr<AudioOutput> createPlatformAudioOutput() { return nullptr; }
 }  // namespace lazer::audio
 
 int main() {
-    const bool ok = runBitExactCase() && runDspInvalidatesCase() && runFormatMismatchCase() &&
+    const bool ok = runPaddedPcmCases() && runBitExactCase() && runDspInvalidatesCase() && runFormatMismatchCase() &&
         runBitPerfectRefusesDspCase() && runTransparentUsbCase() && runUnvalidatedSharedRefusalCase() &&
         runUnvalidatedSharedRefusalCase(true) && runFailedReplacementReleasesSessionCase() &&
         runControlsDuringStrictOpenCase();

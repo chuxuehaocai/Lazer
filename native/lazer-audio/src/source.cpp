@@ -1456,7 +1456,7 @@ int32_t AudioSource::emitAVFrame(AVFrame *frame, SourceConsumer &consumer) {
     const int64_t capacity = std::max<int64_t>(
         std::max<int64_t>(swr_get_out_samples(resampler_.get(), frame->nb_samples) + 256,
             frame->nb_samples), 1024);
-    scratch_.resize(static_cast<size_t>(capacity) * conversionFrameBytes);
+    scratch_.resize(static_cast<size_t>(capacity) * std::max(conversionFrameBytes, target_.frameBytes()));
     uint8_t *const begin = scratch_.data();
     const int room = static_cast<int>(capacity);
 
@@ -1471,10 +1471,14 @@ int32_t AudioSource::emitAVFrame(AVFrame *frame, SourceConsumer &consumer) {
         frame->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC || streamLayout.nb_channels <= 0 ||
         streamLayout.order == AV_CHANNEL_ORDER_UNSPEC ||
         av_channel_layout_compare(&frame->ch_layout, &streamLayout) == 0;
+    const bool frameDepthMatches = description_.bitsPerSample == 16
+        ? framePackedFormat == AV_SAMPLE_FMT_S16 : framePackedFormat == AV_SAMPLE_FMT_S32;
     const bool exactIntegerFrame = description_.lossless && description_.integerPcm &&
         description_.decoderFormatMatchesStream && frame->sample_rate == target_.sampleRate &&
         frame->ch_layout.nb_channels == target_.channels &&
-        frameLayoutMatchesStream && framePackedFormat == targetAvFormat(target_) && bytesPerSample > 0 &&
+        frameLayoutMatchesStream && frameDepthMatches && (framePackedFormat == targetAvFormat(target_) ||
+            (target_.allowsPcmPadding && description_.bitsPerSample == 16 &&
+             framePackedFormat == AV_SAMPLE_FMT_S16 && target_.bitsPerSample > 16)) && bytesPerSample > 0 &&
         target_.bitsPerSample != 0;
     if (target_.bitsPerSample != 0 && !exactIntegerFrame) {
         lastError_ = "the decoded integer frame does not match the negotiated bit-perfect format";
@@ -1486,21 +1490,25 @@ int32_t AudioSource::emitAVFrame(AVFrame *frame, SourceConsumer &consumer) {
          * channel or sample-rate conversion; planar decoder output is only interleaved here. */
         samplesOut = inputSamples;
         const size_t channelCount = static_cast<size_t>(target_.channels);
-        const size_t sampleBytes = static_cast<size_t>(bytesPerSample);
-        if (av_sample_fmt_is_planar(static_cast<AVSampleFormat>(frame->format))) {
+        const size_t inputBytes = static_cast<size_t>(bytesPerSample);
+        const size_t outputBytes = static_cast<size_t>(target_.frameBytes()) / channelCount;
+        const size_t copyBytes = std::min(inputBytes, outputBytes);
+        const bool planar = av_sample_fmt_is_planar(static_cast<AVSampleFormat>(frame->format));
+        if (!planar && inputBytes == outputBytes) {
+            std::memcpy(begin, inputData[0], static_cast<size_t>(samplesOut) * channelCount * inputBytes);
+        } else {
+            // FFmpeg S32 carries 24-bit PCM in the high bits. Keep the most significant
+            // bytes, adding zero low bytes when the endpoint uses a wider integer word.
             for (int sample = 0; sample < samplesOut; ++sample) {
-                for (int channel = 0; channel < target_.channels; ++channel) {
-                    const size_t outputOffset =
-                        (static_cast<size_t>(sample) * channelCount + static_cast<size_t>(channel)) *
-                        sampleBytes;
-                    const uint8_t *plane = inputData[channel];
-                    std::memcpy(begin + outputOffset,
-                        plane + static_cast<size_t>(sample) * sampleBytes, sampleBytes);
+                for (size_t ch = 0; ch < channelCount; ++ch) {
+                    const size_t index = static_cast<size_t>(sample) * channelCount + ch;
+                    const uint8_t *in = planar ? inputData[ch] + sample * inputBytes
+                        : inputData[0] + index * inputBytes;
+                    uint8_t *out = begin + index * outputBytes;
+                    std::memset(out, 0, outputBytes - copyBytes);
+                    std::memcpy(out + outputBytes - copyBytes, in + inputBytes - copyBytes, copyBytes);
                 }
             }
-        } else {
-            std::memcpy(begin, inputData[0],
-                static_cast<size_t>(samplesOut) * conversionFrameBytes);
         }
     } else {
         const uint8_t **conversionInputData = alignedDsdData.empty()
@@ -1557,24 +1565,6 @@ int32_t AudioSource::deliverSamples(
         if (sampleCount <= 0) return LazerAudioOk;
     }
     if (seekOutputFramesToDrop_ == 0) seekOutputFramesToDrop_ = -1;
-    if (!target_.doP && target_.bitsPerSample == 24 &&
-        target_.frameBytes() == target_.channels * 3 &&
-        sampleCount > 0) {
-        const size_t samples = static_cast<size_t>(sampleCount) *
-            static_cast<size_t>(std::max(target_.channels, 1));
-        packedScratch_.resize(samples * 3);
-        for (size_t sample = 0; sample < samples; ++sample) {
-            const size_t sourceOffset = sample * sizeof(int32_t);
-            const size_t targetOffset = sample * 3;
-            /* FFmpeg's S32 representation is signed little-endian PCM. Dropping the least
-             * significant byte yields the packed 24-bit integer expected by WASAPI. */
-            packedScratch_[targetOffset] = bytes[sourceOffset + 1];
-            packedScratch_[targetOffset + 1] = bytes[sourceOffset + 2];
-            packedScratch_[targetOffset + 2] = bytes[sourceOffset + 3];
-        }
-        cursor = packedScratch_.data();
-    }
-
     int32_t remaining = sampleCount;
     while (remaining > 0 && !consumer.isCancelled()) {
         if (hasPendingSeek()) break;

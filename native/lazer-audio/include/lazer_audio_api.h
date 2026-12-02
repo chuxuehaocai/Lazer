@@ -261,7 +261,8 @@ typedef struct LazerAudioStreamInfo {
      * `output_format_matches_source` means the carrier or DSD word format carries the source stream
      * exactly, which is what the session cannot open without). `output_format_matches_source` is true
      * only when the initialized output session runs the source's own format with no resampling or
-     * requantization. `bit_perfect_active` requires an exclusive session or a validated iOS USB
+     * requantization. ASIO and UAC2 may preserve all source bits in a wider integer word.
+     * `bit_perfect_active` requires an exclusive session or a validated iOS USB
      * transport (format selection 13/14), no DSP, and an exact source/carrier format. These are
      * application transport facts, not certification of the physical DAC output. */
     int32_t output_dsp_active;

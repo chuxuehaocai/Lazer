@@ -2016,10 +2016,11 @@ $luaDevModules
                     int.parse(input.substring(i, i + 2), radix: 16),
                 ])
               : base64Decode(input);
-          return utf8.decode(_aes(bytes, key: key, iv: iv, encrypt: false));
+          final plain = _aes(bytes, key: key, iv: iv, encrypt: false);
+          return spec['plainEncoding'] == 'base64' ? base64Encode(plain) : utf8.decode(plain);
         }
         final bytes = _aes(
-          Uint8List.fromList(utf8.encode(input)),
+          spec['plainEncoding'] == 'base64' ? base64Decode(input) : Uint8List.fromList(utf8.encode(input)),
           key: key,
           iv: iv,
         );
