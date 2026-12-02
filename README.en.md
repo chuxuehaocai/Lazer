@@ -4,9 +4,9 @@
 
 <h1 align="center">Lazer</h1>
 
-> **Upcoming repository transfer**
+> **Lazer has moved**
 >
-> Lazer plans to move to the [Sunrise-codes](https://github.com/Sunrise-codes) organization. Until the transfer is complete, please keep opening issues and pull requests in this repository.
+> Lazer has moved to [Sunrise-codes/Lazer](https://github.com/Sunrise-codes/Lazer). Please open issues and pull requests there. The old repository, `chuxuehaocai/Lazer`, is kept for historical reference.
 
 <h3 align="center">
   Community: <a href="https://qm.qq.com/q/FR8H7OzrCQ">Join the Take lazer QQ group · 1137280545</a>

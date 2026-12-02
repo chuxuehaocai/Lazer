@@ -4,9 +4,9 @@
 
 <h1 align="center">Lazer</h1>
 
-> **仓库迁移预告**
+> **Lazer 已迁移**
 >
-> Lazer 计划迁移到 [Sunrise-codes](https://github.com/Sunrise-codes) 组织。迁移完成前，问题反馈和代码贡献请继续提交到当前仓库。
+> Lazer 已迁移至 [Sunrise-codes/Lazer](https://github.com/Sunrise-codes/Lazer)。请在新仓库提交 issue 和 pull request。旧仓库 `chuxuehaocai/Lazer` 仅保留历史记录。
 
 <h3 align="center">
   交流群：点击链接加入群聊【Take lazer】：<a href="https://qm.qq.com/q/FR8H7OzrCQ">https://qm.qq.com/q/FR8H7OzrCQ</a>，群号是 1137280545
