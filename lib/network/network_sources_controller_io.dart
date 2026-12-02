@@ -1,4 +1,4 @@
-﻿// i18n:data — interface strings declared here are translated at their render sites.
+// i18n:data — interface strings declared here are translated at their render sites.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -190,6 +190,14 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
 
   bool get loaded => _loaded;
 
+  int _playbackSourcesRevision = 0;
+  int get playbackSourcesRevision => _playbackSourcesRevision;
+
+  void _playbackSourcesChanged() {
+    _playbackSourcesRevision++;
+    notifyListeners();
+  }
+
   /// Reads every store once. No network calls happen here.
   Future<void> load() {
     final Future<void>? pending = _loading;
@@ -213,7 +221,7 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
       ]);
     } finally {
       _loaded = true;
-      if (!_disposed) notifyListeners();
+      if (!_disposed) _playbackSourcesChanged();
     }
   }
 
@@ -333,7 +341,7 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
     _sources.add(source);
     final String secret = password ?? draft.password;
     if (secret.isNotEmpty) await _vault.put(source.id, secret);
-    notifyListeners();
+    _playbackSourcesChanged();
     await _sourcesWriter.request();
     return source;
   }
@@ -384,7 +392,7 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
     _bumpLibraryRevision();
     _resolvedStreams.clear();
     _resolvedStreamAt.clear();
-    notifyListeners();
+    _playbackSourcesChanged();
     await Future.wait<void>(<Future<void>>[
       _sourcesWriter.request(),
       _libraryWriter.request(),
@@ -903,34 +911,31 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
   // Stream resolution
   // ---------------------------------------------------------------------------
 
-  /// The playable URL for a track the controller owns, or null when the id does
-  /// not belong to it.
+  /// Whether the source, station or subscribed episode still belongs to this
+  /// device. Reading history must not open a socket or contact a server.
+  bool canResolveTrackId(String id) {
+    if (!ownsTrackId(id)) return false;
+    if (decodeNetworkTrackId(id) case final target?) {
+      return sourceById(target.$1) != null;
+    }
+    if (radioStationIdOf(id) case final stationId?) {
+      return _stations.any((station) => station.id == stationId);
+    }
+    final episodeId = podcastEpisodeIdOf(id);
+    return episodeId != null && _subscriptionForEpisode(episodeId) != null;
+  }
+
   Future<String?> resolveStream(Track track) async {
     await load();
-    final String id = track.id;
-    if (id.startsWith('network:')) {
-      final (String sourceId, String path)? target = decodeNetworkTrackId(id);
-      if (target == null || sourceById(target.$1) == null) return null;
-      await _gate.ensureStarted();
-      return _gate.urlForFile(target.$1, target.$2).toString();
-    }
-    if (id.startsWith('radio:')) {
-      final String? stationId = radioStationIdOf(id);
-      if (stationId == null || !_stations.any((RadioStation s) => s.id == stationId)) {
-        return null;
-      }
-      await _gate.ensureStarted();
-      return _gate.urlForRelay('radio:$stationId').toString();
-    }
-    if (id.startsWith('podcast:')) {
-      final String? episodeId = podcastEpisodeIdOf(id);
-      if (episodeId == null || _subscriptionForEpisode(episodeId) == null) {
-        return null;
-      }
-      await _gate.ensureStarted();
-      return _gate.urlForRelay('podcast:$episodeId').toString();
-    }
-    return null;
+    final id = track.id;
+    if (!canResolveTrackId(id)) return null;
+    await _gate.ensureStarted();
+    if (!canResolveTrackId(id)) return null;
+    final file = decodeNetworkTrackId(id);
+    final url = file == null
+        ? _gate.urlForRelay(id)
+        : _gate.urlForFile(file.$1, file.$2);
+    return url.toString();
   }
 
   bool ownsTrackId(String id) => isNetworkOwnedTrackId(id);
@@ -938,7 +943,8 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
   /// Live radio has no duration and no end: the player must start it at once
   /// instead of waiting for the ten-second startup buffer an on-demand stream
   /// gets.
-  bool isLiveStream(Track track) => radioStationIdOf(track.id) != null;
+  bool isLiveStream(Track track) =>
+      ownsTrackId(track.id) && radioStationIdOf(track.id) != null;
 
   /// True for `localhost`, `127.0.0.0/8` and `::1`. Private LAN addresses stay
   /// allowed: that is where a listener's own NAS and radio lives.
@@ -1073,7 +1079,7 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
       addedAt: _clock(),
     );
     _stations.insert(0, station);
-    notifyListeners();
+    _playbackSourcesChanged();
     await _radioWriter.request();
     return station;
   }
@@ -1107,7 +1113,7 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
     final int before = _stations.length;
     _stations.removeWhere((RadioStation station) => station.id == id);
     if (_stations.length == before) return;
-    notifyListeners();
+    _playbackSourcesChanged();
     await _radioWriter.request();
   }
 
@@ -1248,7 +1254,7 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
       );
       _podcasts[index] = subscription;
     }
-    notifyListeners();
+    _playbackSourcesChanged();
     await _podcastWriter.request();
     return subscription;
   }
@@ -1275,7 +1281,7 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
         text.uri.toString(),
       );
       _podcasts[index] = updated;
-      notifyListeners();
+      _playbackSourcesChanged();
       await _podcastWriter.request();
       return updated;
     } catch (error) {
@@ -1314,7 +1320,7 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
     final int before = _podcasts.length;
     _podcasts.removeWhere((PodcastSubscription podcast) => podcast.id == id);
     if (_podcasts.length == before) return;
-    notifyListeners();
+    _playbackSourcesChanged();
     await _podcastWriter.request();
   }
 

@@ -22,6 +22,10 @@ import '../ui/layout_system.dart';
 import 'lua_plugin_runtime.dart';
 import 'lua_theme_engine.dart';
 import 'plugin_manifest.dart';
+import 'plugin_page_navigation.dart';
+import 'plugin_runtime.dart';
+import 'plugin_host_bridge.dart';
+import 'wasm_plugin_runtime.dart';
 import 'plugin_data_access.dart';
 import 'plugin_extensions.dart';
 
@@ -45,7 +49,7 @@ class InstalledPlugin {
   final List<LuaPluginSetting> settings = <LuaPluginSetting>[];
   final List<LuaPlayerMenuItem> playerMenuItems = <LuaPlayerMenuItem>[];
   final List<LuaPluginPage> pages = <LuaPluginPage>[];
-  LuaPluginRuntime? runtime;
+  PluginRuntime? runtime;
   final List<LuaMusicGateway> gateways = [];
   LazerThemeTokens? theme;
   LazerLayoutDefinition? layout;
@@ -63,7 +67,10 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   void setLuaVmInstructionLimit(int value) {
     luaVmInstructionLimit = normalizeLuaVmInstructionLimit(value);
     for (final plugin in _plugins) {
-      plugin.runtime?.setInstructionLimit(luaVmInstructionLimit);
+      final runtime = plugin.runtime;
+      if (runtime is LuaPluginRuntime) {
+        runtime.setInstructionLimit(luaVmInstructionLimit);
+      }
     }
   }
 
@@ -113,6 +120,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   }
 
   bool busy = false;
+  PluginPageNavigation? pageNavigation;
   Future<Object?> Function(Map<String, dynamic> spec)? onPlayerControl;
 
   /// Consecutive automatic VM restarts a crashed plugin gets.
@@ -231,7 +239,10 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
 
   void notifyProxyUpdated({required ProxyMode mode, String? endpoint}) {
     for (final plugin in _plugins) {
-      plugin.runtime?.updateProxy(mode: mode, endpoint: endpoint);
+      final runtime = plugin.runtime;
+      if (runtime is LuaPluginRuntime) {
+        runtime.updateProxy(mode: mode, endpoint: endpoint);
+      }
     }
   }
 
@@ -448,9 +459,10 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       plugin.layout = skin.layout;
       _notify();
     } catch (e) {
-      AppLog.shared.event('lua.plugin', 'skin-reload-failed', <String, Object?>{
+      final wasm = plugin.manifest.runtime == PluginRuntimeKind.wasm;
+      AppLog.shared.event(wasm ? 'wasm.plugin' : 'lua.plugin', 'skin-reload-failed', {
         'plugin': plugin.manifest.id,
-        'error': '$e',
+        'error': wasm ? e.runtimeType.toString() : '$e',
       });
     }
   }
@@ -570,41 +582,33 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
           continue;
         }
         try {
-          final manifest = PluginManifest.decode(
-            await File(p.join(item.path, 'manifest.json')).readAsString(),
-          );
+          final manifest = PluginManifest.decode(utf8.decode(
+            await _readInstalledFile(File(p.join(item.path, 'manifest.json'))),
+          ));
           if (p.basename(item.path) != manifest.id) continue;
           final disabled = await File(p.join(item.path, '.disabled')).exists();
           final plugin = InstalledPlugin(manifest, enabled: !disabled);
           await _loadSettingValues(plugin);
-          plugin.networkGranted = await File(
-            p.join(item.path, '.network-enabled'),
-          ).exists();
-          plugin.socketGranted = await File(
-            p.join(item.path, '.socket-enabled'),
-          ).exists();
-          plugin.socketServerGranted = await File(
-            p.join(item.path, '.socket-server-enabled'),
-          ).exists();
-          plugin.websocketGranted = await File(
-            p.join(item.path, '.websocket-enabled'),
-          ).exists();
-          plugin.websocketServerGranted = await File(
-            p.join(item.path, '.websocket-server-enabled'),
-          ).exists();
-          plugin.filesystemGranted = await File(
-            p.join(item.path, '.filesystem-enabled'),
-          ).exists();
-          final dataFile = File(p.join(item.path, '.data-permissions'));
-          if (await dataFile.exists()) {
-            final grants = jsonDecode(await dataFile.readAsString());
-            if (grants is List) {
-              for (final scope in manifest.dataPermissions) {
-                if (grants.contains(scope)) {
-                  plugin.dataAccess.setGranted(scope, true);
+          if (manifest.runtime == PluginRuntimeKind.lua) {
+            Future<bool> marker(String name) => File(p.join(item.path, name)).exists();
+            plugin.networkGranted = await marker('.network-enabled');
+            plugin.socketGranted = await marker('.socket-enabled');
+            plugin.socketServerGranted = await marker('.socket-server-enabled');
+            plugin.websocketGranted = await marker('.websocket-enabled');
+            plugin.websocketServerGranted = await marker('.websocket-server-enabled');
+            plugin.filesystemGranted = await marker('.filesystem-enabled');
+            final dataFile = File(p.join(item.path, '.data-permissions'));
+            if (await dataFile.exists()) {
+              final grants = jsonDecode(await dataFile.readAsString());
+              if (grants is List) {
+                for (final scope in manifest.dataPermissions) {
+                  if (grants.contains(scope)) plugin.dataAccess.setGranted(scope, true);
                 }
               }
             }
+          } else if (disabled) {
+            // Never run a disabled plugin during restore.
+            await _readWasmEntry(item, manifest);
           }
           _plugins.add(plugin);
           if (!disabled) await _start(plugin);
@@ -618,17 +622,121 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
     _notify();
   }
 
-  Future<void> _start(InstalledPlugin plugin) async {
-    _beginNotificationBatch();
+  static Future<Uint8List> _readInstalledFile(File file) async {
+    if (await FileSystemEntity.type(file.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      throw const FormatException('Expected a regular plugin file');
+    }
+    final handle = await file.open();
     try {
-      plugin.settings.clear();
-      plugin.playerMenuItems.clear();
-      plugin.pages.clear();
-      final sources = <String, String>{};
-      final resources = <String, String>{};
-      final directory = Directory(
-        p.join((await root).path, plugin.manifest.id),
+      final size = await handle.length();
+      if (size > maxPluginFileBytes) throw const FormatException('插件解压后体积过大。');
+      // Bound the read itself, even if the file grows after the size check.
+      final bytes = await handle.read(size + 1);
+      if (bytes.length != size) throw const FormatException('Plugin file changed');
+      return bytes;
+    } finally {
+      await handle.close();
+    }
+  }
+
+  static Future<Uint8List> _readWasmEntry(
+    Directory directory,
+    PluginManifest manifest,
+  ) async {
+    // Walk without following links, including links in a nested entry's path.
+    if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      throw const FormatException('Expected an installed plugin directory');
+    }
+    var count = 0;
+    var total = 0;
+    Uint8List? module;
+    await for (final file in directory.list(recursive: true, followLinks: false)) {
+      if (file is Directory) continue;
+      if (file is! File) throw const FormatException('Unexpected plugin link');
+      final name = p.relative(file.path, from: directory.path).replaceAll('\\', '/');
+      if (name == '.disabled') continue;
+      if (!isAllowedPluginFile(manifest, name)) {
+        throw const FormatException('Unexpected installed plugin file');
+      }
+      final size = await file.length();
+      total += size;
+      if (++count > maxPluginFiles || size > maxPluginFileBytes ||
+          total > maxPluginUnpackedBytes) {
+        throw const FormatException('插件解压后体积过大。');
+      }
+      if (name == manifest.entry) module = await _readInstalledFile(file);
+    }
+    if (module == null) throw const FormatException('缺少插件入口。');
+    validateWasmModuleBytes(module);
+    return module;
+  }
+
+  Future<PluginRuntime> _createRuntime(InstalledPlugin plugin) async {
+      final directory = Directory(p.join((await root).path, plugin.manifest.id));
+      final dataDirectory = p.join(
+        (await root).parent.path,
+        'lua_plugin_data',
+        plugin.manifest.id,
       );
+      if (plugin.manifest.runtime == PluginRuntimeKind.wasm) {
+        final module = await _readWasmEntry(directory, plugin.manifest);
+        final resources = await _readTextResources(directory);
+        late final WasmPluginRuntime wasm;
+        bool active() =>
+            plugin.enabled &&
+            _plugins.contains(plugin) &&
+            identical(plugin.runtime, wasm) &&
+            wasm.acceptsCalls;
+        final bridge = LuaPluginHostBridge(
+          manifest: plugin.manifest,
+          resources: resources,
+          dataDirectory: dataDirectory,
+          instructionLimit: luaVmInstructionLimit,
+          networkGranted: plugin.networkGranted,
+          socketGranted: plugin.socketGranted,
+          socketServerGranted: plugin.socketServerGranted,
+          websocketGranted: plugin.websocketGranted,
+          websocketServerGranted: plugin.websocketServerGranted,
+          filesystemGranted: plugin.filesystemGranted,
+          permissionRequester: (permission) =>
+              _requestPermission(plugin, permission),
+          onSettingAdded: (spec) => _registerSetting(plugin, spec),
+          onPlayerMenuItemAdded: (spec) => _registerPlayerMenuItem(plugin, spec),
+          onPageAdded: (spec) => _registerPage(plugin, spec),
+          onPageEdited: (spec) => _editPage(plugin, spec),
+          onPlayerControl: (spec) => plugin.dataAccess.dispatch(
+            spec,
+            prompt: (permission) async {
+              final granted =
+                  await onPermissionRequest?.call(plugin, permission) ?? false;
+              return active() && granted;
+            },
+            persist: () => _saveDataPermissions(plugin),
+            isActive: active,
+            backend: (request) async {
+              if (!plugin.enabled || !_plugins.contains(plugin)) {
+                throw const PluginException('Plugin is disabled');
+              }
+              return onPlayerControl?.call(request);
+            },
+          ),
+          onColors: (spec) {
+            if (!active()) throw const PluginException('Plugin is disabled');
+            final apply = onColors;
+            if (apply == null) {
+              throw const PluginException('Color control is unavailable');
+            }
+            return apply(spec);
+          },
+          onLog: (record) => _logPluginRecord(plugin, record),
+        );
+        wasm = WasmPluginRuntime(moduleBytes: module, hostBridge: bridge);
+        return wasm;
+      }
+      final sources = <String, String>{};
+      final resources = await _readTextResources(directory, sources: sources);
       var total = 0;
       await for (final file in directory.list(
         recursive: true,
@@ -639,28 +747,23 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
             .relative(file.path, from: directory.path)
             .replaceAll('\\', '/');
         final isLua = name.endsWith('.lua');
-        final isResource = isPluginTextResource(name);
-        if (!isLua && !isResource) continue;
+        if (!isLua) continue;
         total += await file.length();
         if (total > 8 * 1024 * 1024) throw const FormatException();
-        final text = await file.readAsString();
-        if (isLua) {
-          sources[name] = text;
-        } else {
-          resources[name] = text;
-        }
+        sources[name] = await file.readAsString();
       }
       late final LuaPluginRuntime runtime;
-      plugin.dataAccess.resume();
+      bool isCurrentRuntime() =>
+          !_disposed &&
+          plugin.enabled &&
+          _plugins.contains(plugin) &&
+          identical(plugin.runtime, runtime) &&
+          runtime.acceptsCalls;
       runtime = LuaPluginRuntime(
         manifest: plugin.manifest,
         sources: sources,
         resources: resources,
-        dataDirectory: p.join(
-          (await root).parent.path,
-          'lua_plugin_data',
-          plugin.manifest.id,
-        ),
+        dataDirectory: dataDirectory,
         instructionLimit: luaVmInstructionLimit,
         networkGranted: plugin.networkGranted,
         socketGranted: plugin.socketGranted,
@@ -674,14 +777,10 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
         onPlayerMenuItemAdded: (spec) => _registerPlayerMenuItem(plugin, spec),
         onPageAdded: (spec) => _registerPage(plugin, spec),
         onPageEdited: (spec) => _editPage(plugin, spec),
+        pageNavigation: () => isCurrentRuntime() ? pageNavigation : null,
         onPlayerControl: (spec) {
           final revision = runtime.sessionRevision;
-          bool active() =>
-              plugin.enabled &&
-              _plugins.contains(plugin) &&
-              identical(plugin.runtime, runtime) &&
-              runtime.acceptsCalls &&
-              runtime.sessionRevision == revision;
+          bool active() => isCurrentRuntime() && runtime.sessionRevision == revision;
           return plugin.dataAccess.dispatch(
             spec,
             prompt: (permission) async {
@@ -699,15 +798,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
             },
           );
         },
-        onLog: (record) {
-          final level = record['level']?.toString() ?? 'info';
-          final fields = <String, Object?>{
-            'plugin': plugin.manifest.id,
-            if (record['message'] != null) 'message': record['message'],
-            if (record['data'] is Map) 'data': record['data'],
-          };
-          AppLog.shared.event('lua.plugin', level, fields);
-        },
+        onLog: (record) => _logPluginRecord(plugin, record),
         onColors: (spec) {
           if (!plugin.enabled || !_plugins.contains(plugin)) {
             throw const PluginException('Plugin is disabled');
@@ -724,9 +815,56 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
         onVmCrash: (reason, error, stack) =>
             _onVmCrash(plugin, runtime, reason, error, stack),
       );
+      return runtime;
+  }
+
+  void _logPluginRecord(InstalledPlugin plugin, Map<String, dynamic> record) {
+    final level = record['level']?.toString() ?? 'info';
+    AppLog.shared.event('lua.plugin', level, <String, Object?>{
+      'plugin': plugin.manifest.id,
+      if (record['message'] != null) 'message': record['message'],
+      if (record['data'] is Map) 'data': record['data'],
+    });
+  }
+
+  /// Reads the text resources a plugin ships (JSON tables, notes, JS assets).
+  Future<Map<String, String>> _readTextResources(
+    Directory directory, {
+    Map<String, String>? sources,
+  }) async {
+    final resources = <String, String>{};
+    var total = 0;
+    await for (final file in directory.list(recursive: true, followLinks: false)) {
+      if (file is! File) continue;
+      final name = p
+          .relative(file.path, from: directory.path)
+          .replaceAll('\\', '/');
+      final isLua = name.endsWith('.lua');
+      final isResource = isPluginTextResource(name);
+      if (!isLua && !isResource) continue;
+      total += await file.length();
+      if (total > 8 * 1024 * 1024) throw const FormatException();
+      final text = await file.readAsString();
+      if (isLua) {
+        sources?[name] = text;
+      } else {
+        resources[name] = text;
+      }
+    }
+    return resources;
+  }
+
+  Future<void> _start(InstalledPlugin plugin) async {
+    _beginNotificationBatch();
+    try {
+      plugin.settings.clear();
+      plugin.playerMenuItems.clear();
+      plugin.pages.clear();
+      final runtime = await _createRuntime(plugin);
+      plugin.dataAccess.resume();
       plugin.runtime = runtime;
       await runtime.start();
-      final description = await runtime.invoke('describe');
+      final description = await describePluginRuntime(runtime, plugin.manifest.runtime);
       final skin = await LuaThemeEngine.load(runtime, description);
       plugin.theme = skin?.theme;
       plugin.layout = skin?.layout;
@@ -744,7 +882,10 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       // as "no providers" instead of inventing one.
       final declared = description is Map ? description['providers'] : null;
       final bool declaresNoProviders = declared is Map && declared.isEmpty;
-      final providers = declared is List
+      final providers = plugin.manifest.runtime == PluginRuntimeKind.wasm &&
+              plugin.manifest.type != PluginType.gateway
+          ? const <Map>[]
+          : declared is List
           ? declared.whereType<Map>().toList()
           : declaresNoProviders
           ? const <Map>[]
@@ -789,17 +930,19 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
               descriptor['capabilities'],
               fallback: plugin.manifest.capabilities,
             ),
+            restrictStreamToWebUrls:
+                plugin.manifest.runtime == PluginRuntimeKind.wasm,
           ),
         );
       }
       plugin.error = null;
     } catch (e, st) {
-      // Skin failures otherwise collapse into a generic "plugin failed" state and
-      // leave the UI on the default theme, so keep the real cause in the log.
-      AppLog.shared.event('lua.plugin', 'skin-failed', <String, Object?>{
+      // Keep Lua's diagnostics; never record Wasm guest data or URLs.
+      final wasm = plugin.manifest.runtime == PluginRuntimeKind.wasm;
+      AppLog.shared.event(wasm ? 'wasm.plugin' : 'lua.plugin', 'skin-failed', {
         'plugin': plugin.manifest.id,
-        'error': '$e',
-        'stack': '$st',
+        'error': wasm ? e.runtimeType.toString() : '$e',
+        if (!wasm) 'stack': '$st',
       });
       MediaRequestRules.remove(plugin.manifest.id);
       plugin.dataAccess.suspend();
@@ -930,7 +1073,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       if (!_isRestartCandidate(plugin, revision)) return null;
       final int attempt = restartFailuresFor(id) + 1;
       final Stopwatch clock = Stopwatch()..start();
-      final LuaPluginRuntime? dead = plugin.runtime;
+      final dead = plugin.runtime;
       // The dead VM is replaced wholesale: its isolate, sockets and timers go
       // with it, and `_start` rebuilds every registration on the new one.
       plugin.runtime = null;
@@ -949,7 +1092,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
         'reason': reason,
       });
       await _start(plugin);
-      final LuaPluginRuntime? created = plugin.runtime;
+      final created = plugin.runtime;
       final bool restored = created != null && plugin.error == null;
       AppLog.shared.event(
         'lua.vm',
@@ -1029,12 +1172,6 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
           expectedVersion != null && manifest.version != expectedVersion) {
         throw const FormatException('插件包与市场信息不一致，请刷新插件源后重试。');
       }
-      // A replacement install owns this plugin from here on.
-      _invalidateRestart(manifest.id);
-      _restartFailures.remove(manifest.id);
-      // Let a restart that is already rebuilding the previous version finish
-      // before its files are swapped out from under it.
-      await _awaitRecovery(manifest.id);
       final base = (await root).absolute;
       staging = await Directory(
         p.join(base.path, '.staging-${DateTime.now().microsecondsSinceEpoch}'),
@@ -1048,61 +1185,96 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
       }
       // Compile and initialize before touching the installed version or its data.
       final probePages = <LuaPluginPage>[];
-      final probe = LuaPluginRuntime(
-        manifest: manifest,
-        sources: package.sources,
-        resources: package.resources,
-        dataDirectory: p.join(staging.path, '.probe-data'),
-        onSettingAdded: (spec) async => LuaPluginSetting.fromSpec(
+      Future<Object?> probeSetting(Map<String, dynamic> spec) async =>
+          LuaPluginSetting.fromSpec(
+            pluginId: manifest.id,
+            pluginName: manifest.name,
+            spec: spec,
+          ).value;
+      Future<Object?> probeMenu(Map<String, dynamic> spec) async {
+        LuaPlayerMenuItem.fromSpec(
           pluginId: manifest.id,
           pluginName: manifest.name,
           spec: spec,
-        ).value,
-        onPlayerMenuItemAdded: (spec) async {
-          LuaPlayerMenuItem.fromSpec(
+        );
+        return true;
+      }
+
+      Future<Object?> probePage(Map<String, dynamic> spec) async {
+        LuaPluginPageEditor.register(
+          probePages,
+          LuaPluginPage.fromSpec(
+            pluginId: manifest.id,
+            pluginName: manifest.name,
+            spec: spec,
+          ),
+        );
+        return true;
+      }
+
+      Future<Object?> probePageEdit(Map<String, dynamic> spec) async =>
+          LuaPluginPageEditor.apply(
+            pages: probePages,
             pluginId: manifest.id,
             pluginName: manifest.name,
             spec: spec,
           );
-          return true;
-        },
-        onPageAdded: (spec) async {
-          LuaPluginPageEditor.register(
-            probePages,
-            LuaPluginPage.fromSpec(
-              pluginId: manifest.id,
-              pluginName: manifest.name,
-              spec: spec,
-            ),
-          );
-          return true;
-        },
-        onPageEdited: (spec) async => LuaPluginPageEditor.apply(
-          pages: probePages,
-          pluginId: manifest.id,
-          pluginName: manifest.name,
-          spec: spec,
-        ),
+      final String probeData = p.join(staging.path, '.probe-data');
+      final PluginRuntime probe = manifest.runtime == PluginRuntimeKind.wasm
+          ? WasmPluginRuntime(
+              moduleBytes: package.files[manifest.entry]!,
+              hostBridge: LuaPluginHostBridge(
+                manifest: manifest,
+                resources: package.resources,
+                dataDirectory: probeData,
+                onSettingAdded: probeSetting,
+                onPlayerMenuItemAdded: probeMenu,
+                onPageAdded: probePage,
+                onPageEdited: probePageEdit,
+              ),
+            )
+          : LuaPluginRuntime(
+        manifest: manifest,
+        sources: package.sources,
+        resources: package.resources,
+        dataDirectory: probeData,
+        onSettingAdded: probeSetting,
+        onPlayerMenuItemAdded: probeMenu,
+        onPageAdded: probePage,
+        onPageEdited: probePageEdit,
       );
-      try {
-        await probe.start();
-      } finally {
-        await probe.shutdown();
-      }
+      await probePluginRuntime(probe, manifest.runtime);
+      // Only a validated replacement can interrupt recovery of the old VM.
+      _invalidateRestart(manifest.id);
+      _restartFailures.remove(manifest.id);
+      await _awaitRecovery(manifest.id);
       final previous = _plugins
           .where((v) => v.manifest.id == manifest.id)
           .firstOrNull;
       final enabled = previous?.enabled ?? true;
-      previous?.dataAccess.suspend();
-      await beforeChange?.call(manifest.id);
-      await previous?.runtime?.shutdown();
       final installed = Directory(p.join(base.path, manifest.id));
       final backup = Directory(p.join(base.path, '.backup-${manifest.id}'));
       if (await backup.exists()) await backup.delete(recursive: true);
-      if (await installed.exists()) await installed.rename(backup.path);
+      previous?.dataAccess.suspend();
       try {
+        await beforeChange?.call(manifest.id);
+      } catch (_) {
+        if (previous?.runtime != null) previous!.dataAccess.resume();
+        rethrow;
+      }
+      await previous?.runtime?.shutdown();
+      previous?.runtime = null;
+      MediaRequestRules.remove(manifest.id);
+      var backedUp = false;
+      var swapped = false;
+      try {
+        if (await installed.exists()) {
+          await installed.rename(backup.path);
+          backedUp = true;
+        }
         await staging.rename(installed.path);
         staging = null;
+        swapped = true;
         if (!enabled) {
           await File(p.join(installed.path, '.disabled')).writeAsString('');
         }
@@ -1129,9 +1301,10 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
             .firstOrNull
             ?.runtime
             ?.shutdown();
+        MediaRequestRules.remove(manifest.id);
         _plugins.removeWhere((v) => v.manifest.id == manifest.id);
-        if (await installed.exists()) await installed.delete(recursive: true);
-        if (await backup.exists()) await backup.rename(installed.path);
+        if (swapped) await installed.delete(recursive: true);
+        if (backedUp) await backup.rename(installed.path);
         if (previous != null) {
           _plugins.removeWhere((v) => v.manifest.id == manifest.id);
           _plugins.add(previous);
@@ -1185,6 +1358,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   Future<void> setWebsocketPermission(String id, bool granted) async {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
+    plugin.manifest.checkHostGrant(granted);
     if (plugin.websocketGranted == granted) return;
     // A user action owns the plugin: no restart may overwrite it, and any VM
     // this call starts begins with a full restart budget.
@@ -1217,6 +1391,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   Future<void> setWebsocketServerPermission(String id, bool granted) async {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
+    plugin.manifest.checkHostGrant(granted);
     if (plugin.websocketServerGranted == granted) return;
     // A user action owns the plugin: no restart may overwrite it, and any VM
     // this call starts begins with a full restart budget.
@@ -1251,6 +1426,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   Future<void> setNetworkPermission(String id, bool granted) async {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
+    plugin.manifest.checkHostGrant(granted);
     if (plugin.networkGranted == granted) return;
     // A user action owns the plugin: no restart may overwrite it, and any VM
     // this call starts begins with a full restart budget.
@@ -1283,6 +1459,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   Future<void> setFilesystemPermission(String id, bool granted) async {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
+    plugin.manifest.checkHostGrant(granted);
     if (plugin.filesystemGranted == granted) return;
     // A user action owns the plugin: no restart may overwrite it, and any VM
     // this call starts begins with a full restart budget.
@@ -1315,6 +1492,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   Future<void> setSocketPermission(String id, bool granted) async {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
+    plugin.manifest.checkHostGrant(granted);
     if (plugin.socketGranted == granted) return;
     // A user action owns the plugin: no restart may overwrite it, and any VM
     // this call starts begins with a full restart budget.
@@ -1347,6 +1525,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   Future<void> setSocketServerPermission(String id, bool granted) async {
     if (busy) throw const PluginException('正在处理插件，请稍候。');
     final plugin = _plugins.firstWhere((v) => v.manifest.id == id);
+    plugin.manifest.checkHostGrant(granted);
     if (plugin.socketServerGranted == granted) return;
     // A user action owns the plugin: no restart may overwrite it, and any VM
     // this call starts begins with a full restart budget.

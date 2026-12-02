@@ -1,0 +1,149 @@
+# Wasm 插件：从导入到第一次搜索
+
+[下载 Wasm Pocket Catalog 示例 ZIP](../examples/wasm/example.wasm.catalog-1.0.0.zip)。在带有 Wasm 插件运行时的 Lazer 中直接导入这个包即可；无需解压、编译、登录或安装开发工具。
+
+1. 打开 **设置 → 插件管理**，点右上角的上传图标 **导入 ZIP**，选择下载的包。确认 **Wasm Pocket Catalog** 已启用。
+2. 在账号与平台的音源选择器中选择 **Wasm Pocket Catalog**，返回搜索页。
+3. 搜索 `harbor` 应只出现 **Harbor Lights**；搜索 `orbit` 应只出现 **Quiet Orbit**；搜索 `不存在` 应没有结果。也可以搜索 `港湾` 或 `轨道`。数据来自模块内的两首曲目，与设备曲库、网络和账号无关。
+
+示例的 `stream` 操作还会返回一个内嵌原始 WAV 的 `data:` URI。验证脚本会解码并检查两首不同的 1 秒音频。**有效的音频字节不等于所有播放器都支持这个 URI**：Lazer 原生 HiFi 路径将非 HTTP(S) 地址交给本地文件路径处理。验证插件导入时请以搜索为准，不以设备能否发声为准。
+
+## 安装、启停和更新
+
+- 导入时，宿主先检查包、编译并实例化模块，在临时实例中调用 `describe`。它必须返回 JSON 对象，且不含 `error`。预检实例随即销毁；不要依赖这个实例的全局变量继续存在。
+- 新安装的插件默认启用。启用时创建运行实例，根据 `describe.providers` 注册音源；停用时关闭实例、移除音源，安装包仍保留。下次启动恢复安装状态，只启动已启用的插件。卸载则移除这个插件。
+- 更新时导入具有相同 `id` 的新 ZIP。原来的启用或停用状态保留；预检失败不会替换旧包，新版本启动失败时回滚。开发时增加清单 `version`，方便在插件管理里确认当前版本。
+
+## 清单和打包
+
+示例 ZIP 的根目录只有两个文件：
+
+```text
+manifest.json     # UTF-8 JSON，见下方
+main.wasm         # 已编译的 wasm32 二进制，不是 WAT、Base64 或源码
+```
+
+```json
+{
+  "id": "example.wasm.catalog",
+  "name": "Wasm Pocket Catalog",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "runtime": "wasm",
+  "type": "gateway",
+  "provider": "wasmdemo",
+  "entry": "main.wasm",
+  "capabilities": ["search"],
+  "auth": []
+}
+```
+
+[完整清单](../examples/wasm/catalog/manifest.json)还带有作者与描述。`runtime` 缺省仍表示 Lua；Wasm 包应显式写 `"runtime":"wasm"`。`entry` 指向包内的 `.wasm`，路径区分大小写，用 `/` 分隔。`permissions` 与 Lua 插件完全相同：`network`、`socket`、`socketServer`、`websocket`、`websocketServer`、`storage`、`filesystem`、`appearance`、`data`，需要哪项就声明哪项；未声明的宿主调用会失败。
+
+## wasm32 调用约定（ABI v1）
+
+使用核心 Wasm 模块。原生端在独立 Dart isolate 内执行；浏览器端在专用 Web Worker 内执行。两端交换同样的字节，不传递 Dart 对象、JS 对象或宿主句柄。
+
+模块可以选择导入 `lazer.host_call` 使用宿主能力——和 Lua 插件是同一套实现、同一份权限校验：
+
+```wat
+(import "lazer" "host_call"
+  (func $host_call (param i32 i32 i32 i32 i32 i32) (result i32)))
+```
+
+签名是 `(opPtr, opLen, argsPtr, argsLen, outPtr, outCapacity) -> written`：`op` 是 `host.*` 名字（`http`、`storage_get`、`add_setting`……），`args` 是 UTF-8 JSON 对象，宿主把回复 JSON 写进 `outPtr` 指向的缓冲区并返回字节数；`-1` 表示输出缓冲不足。调用是异步的，因此有导入的模块其导出函数会返回 Promise/Future（宿主运行时已处理，插件作者不用感知）。
+
+宿主回复固定为信封：
+
+```json
+{"ok":true,"value":<原样返回值>}
+{"ok":false,"error":{"code":"plugin_error","message":"插件请求失败，请重试或更新插件。"}}
+```
+
+可用的 `host.*` 与 Lua 一致：`http`、`http_json`、`storage_get/set/keys/clear`、`file/files`、`crypto`、`drm`、`socket/socket_server`、`websocket/websocket_server`、`add_setting`、`add_page`/`page`/`pages`/`update_page` 等页面编辑、`add_player_menu_item`、`player_control/player_state/player_queue/player_track/player_lyrics/player_recent`、`colors/set_colors`、`permissions/request_permission`、`library/search/user/native`、`json_encode/json_decode`、`url_encode/url_decode`、`cookie_*`、`now`、`random_hex`、`sleep`、`log`、`resource`。权限规则完全按清单：网络域名、`storage`、`filesystem`、`data` scope 等与 Lua 相同；未声明的调用会得到 `ok:false`。
+
+浏览器端使用 `WebAssembly.Suspending`（JSPI）挂起有宿主调用的模块，Chrome 137+ / Edge 137+ 已支持；不支持 JSPI 的浏览器只能运行无导入的纯计算模块。
+
+没有导入的模块保持纯计算，与上文一致。
+
+
+| 必须导出 | 含义 |
+| --- | --- |
+| `memory` | 模块自己定义的非共享 wasm32 线性内存，只能有一个；显式声明最大页数。 |
+| `lazer_alloc(size: i32) -> i32` | 为这次请求准备 `size` 字节，返回模块内的输入起始偏移。 |
+| `lazer_call(ptr: i32, len: i32) -> i32` | 读取 `[ptr, ptr + len)` 的严格 UTF-8 JSON，返回结果的起始偏移。 |
+| `lazer_result_len() -> i32` | 返回最近一次结果的 UTF-8 **字节数**，不计终止符。结果至少一个字节。 |
+
+一次调用的顺序是 **编码请求 → alloc → 复制入 memory → call → result_len → 复制结果 → 解码 JSON**。两个缓冲区都由模块拥有，可在调用之间复用；宿主不调用 `free`。长度不是字符数，输入也不是以 NUL 结尾的 C 字符串。**指针 `0` 合法，负指针或负长度无效**；每次 guest 函数返回后都应重新取得内存视图再做边界检查，因为模块可能使内存增长。零字节不是 JSON：没有会话请返回 4 个字节的 `null`，没有曲目请返回 `[]` 或约定的空结果对象。
+
+请求固定为 `{"operation":字符串,"args":对象}`。例如：
+
+```json
+{"operation":"search","args":{"platform":"wasmdemo","query":"orbit","limit":1,"offset":0}}
+```
+
+结果是网关操作本身的 JSON 值；不要套 `{"ok":true,"result":...}` 或再次编码成 JSON 字符串。下面是省略可选歌曲字段后的有效回复：
+
+```json
+{"songs":[{"id":"orbit","title":"Quiet Orbit"}],"albums":[],"artists":[],"playlists":[]}
+```
+
+| 示例操作 | 参数和实际结果 |
+| --- | --- |
+| `describe` | 返回 `{ "providers": [{ "id":"wasmdemo", "name":"Wasm Pocket Catalog", "auth":[], "capabilities":["search"] }] }`。 |
+| `search` | 匹配曲名、译名、ID 或歌手；ASCII 不区分大小写。`offset` 从 0 开始，`limit` 限制返回数；先过滤，再分页。 |
+| `song` | `{"id":"harbor"}` 或 `{"id":"orbit"}` 返回对应歌曲对象；未知 ID 返回 `{"error":{"code":404,"message":"Unknown track id"}}`。 |
+| `stream` | 同一个 ID 返回 `{url, contentType, suffix, bitRate, size}`；`url` 以 `data:audio/wav;base64,` 开头，`size` 是 WAV 原始字节数。只有一种质量。 |
+
+Wasm 插件的 `stream.url` 只接受绝对 `http(s)` 地址（不带用户名密码）或 `data:audio/*` 内联音频；`file:`、相对路径和本地绝对路径会被拒绝。这是 Wasm 与 Lua 的边界差异：Lua 插件沿用旧的嵌入路径，Wasm 模块读不到宿主机文件。
+| `session` / `logout` | 分别返回 `null` / `true`；示例没有账号和持久状态。 |
+
+## 大小和时间限制
+
+| 检查项 | 上限 |
+| --- | --- |
+| 插件 ZIP / 解压后总量 / 文件数 | 16 MiB / 8 MiB / 256 个文件 |
+| Wasm 模块 / 任一包内文件 | 2 MiB |
+| 单次请求 / 单次结果 | 各 256 KiB，按 UTF-8 字节计算 |
+| 线性内存 | 最大 256 页，每页 65,536 字节（共 16 MiB）；缺少显式最大值也会失败 |
+| 函数表（如使用） | 必须声明有限最大值，最多 4,096 项 |
+| 初始化 / 每次执行 | 默认 10 秒冷启动、3 秒单次调用（墙钟时间，调用方可缩短） |
+
+超时或 Wasm trap 会终止这次实例。返回失败后不要再持有它的任何指针。示例选择标量 MVP 指令、16 页固定内存（1 MiB）和 5 项固定函数表；搜索、分页和 WAV 预览都在这些限制内。
+
+## 重建和核验
+
+业务入口是 [main.zig](../examples/wasm/catalog/main.zig)，使用 Zig 标准库解析、生成 JSON；[preview.zig](../examples/wasm/catalog/preview.zig) 在编译时合成两段单声道 8 kHz PCM。源文件不依赖系统 C 库、WASI 或远端音源。
+
+在仓库根目录运行以下命令；**只导入插件的用户无需执行**。
+
+```sh
+# 1. 仅验证收到的模块：Node.js 18+，不安装任何 npm 依赖。
+node examples/wasm/verify.mjs
+
+# 2. 原样复现已发布的两个文件：需要 Python 3 和 PATH 中的 Zig 0.13.0。
+#    --check 在临时目录重建并逐字节比较，不会覆盖仓库产物。
+python examples/wasm/build.py --check
+
+# 3. 修改源码后更新模块和 ZIP；随后再次运行上面的 Node 验证。
+python examples/wasm/build.py
+```
+
+[构建脚本](../examples/wasm/build.py)固定了目标 `wasm32-freestanding`、CPU `mvp`、导出列表和内存上下限；编译器不在 PATH 时可传 `--zig <可执行文件>`。ZIP 使用固定顺序、时间戳和文件属性，不压缩。同一份源码及指定版本的编译器可对照以下 SHA-256：
+
+```text
+df44fd8c50974a861bfcf3608cb27301a8d62e54e2d2ff78b828f46383196fe8  main.wasm
+eb9f3247c9ece10bbe34f869d8728fa68c8859ddcfc4d35966958d6d9c43a4df  example.wasm.catalog-1.0.0.zip
+```
+
+[验证脚本](../examples/wasm/verify.mjs)在 Node.js 中实例化模块，检查导出与内存上限，执行搜索、Unicode 转义、分页、单曲、音频解析和错误路径。上面哈希对应的模块还通过了 Windows 原生 Dart isolate（Wasd 0.6.2）和 Chrome Web Worker 的宿主调用测试：两端都返回了正确的平台描述、两种查询结果、WAV 数据和 `null` 会话。这些测试验证插件执行，不覆盖设备音频播放。
+
+## 排查
+
+| 现象 | 检查 |
+| --- | --- |
+| 导入时报告清单、入口或格式无效 | 确认客户端带有 Wasm 支持，导入的是发布 ZIP。核对根清单、`runtime`、`entry` 与大小限制；真正的二进制以十六进制 `00 61 73 6d 01 00 00 00` 开头。 |
+| 在独立 WebAssembly 引擎里通过，导入仍失败 | 检查是否导入了 `wasi_snapshot_preview1`、`env.*` 等其它模块；本运行时只接受 `lazer.host_call` 一个导入。核对三个函数签名、`memory` 名字和内存/表的显式最大值，确认 `describe` 返回对象。 |
+| 音源没有出现，或搜索结果不对 | 在插件管理中检查启用状态，重新选择 **Wasm Pocket Catalog**；搜索 `harbor` 或 `orbit`。更新失败时检查实际安装版本。 |
+| 调用报告非法 UTF-8、越界或超时 | 按 UTF-8 字节数而不是字符数分配/报告长度；结果返回 JSON 本身。先用 `session → null` 验证字节边界，再检查循环、数据量和分页。 |
+| 浏览器启动失败 | 检查站点是否发布了随客户端构建的 Wasm Worker，以及浏览器是否拦截了 Worker 或 WebAssembly 编译；不需要把宿主 Worker 放入插件 ZIP。 |

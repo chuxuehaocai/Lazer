@@ -12,6 +12,7 @@ import '../state/app_state.dart';
 import '../theme/apple_design.dart';
 import '../utils/byte_format.dart';
 import '../widgets/apple_ui.dart';
+import '../widgets/playlist_picker_dialog.dart';
 import 'local_library.dart';
 import 'local_music_import.dart';
 import 'local_music_scan.dart';
@@ -199,8 +200,9 @@ class LocalMusicPage extends StatefulWidget {
 }
 
 class _LocalPageTracks {
-  const _LocalPageTracks(this.playable, this.missing, this.bytes);
+  _LocalPageTracks(this.playable, this.missing, this.bytes);
   final List<LocalTrack> playable;
+  late final List<Track> tracks = [for (final entry in playable) entry.track];
   final List<LocalTrack> missing;
   final int bytes;
 }
@@ -388,6 +390,7 @@ class _LocalMusicPageState extends State<LocalMusicPage>
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12 * AppleShape.scaleOf(context))),
       items: <PopupMenuEntry<String>>[
         PopupMenuItem<String>(value: 'play', child: TrText('播放')),
+        const PopupMenuItem<String>(value: 'playlist', child: TrText('添加到歌单')),
         if (playable[index].isDownload || playable[index].isCache)
           PopupMenuItem<String>(
             value: 'delete-file',
@@ -404,6 +407,10 @@ class _LocalMusicPageState extends State<LocalMusicPage>
       return;
     }
     final LocalTrack entry = playable[index];
+    if (action == 'playlist') {
+      await showAddToPlaylistDialog(context, state, track: entry.track);
+      return;
+    }
     if (action == 'delete-file') {
       final bool? confirmed = await showAppleDialog<bool>(
         context: context,
@@ -528,21 +535,28 @@ class _LocalMusicPageState extends State<LocalMusicPage>
                 if (playable.isNotEmpty)
                   SliverPadding(
                     padding: EdgeInsets.symmetric(horizontal: inset),
-                    sliver: SliverList.builder(
-                      itemCount: playable.length,
-                      itemBuilder: (BuildContext context, int i) => AppTrackRow(
-                        key: ValueKey<String>('local-track-row-$i'),
-                        track: playable[i].track,
-                        index: i,
-                        current: state.current?.id == playable[i].id,
-                        playing: state.playing,
-                        onTap: () => state.playQueue(<Track>[
-                          for (final LocalTrack entry in playable) entry.track,
-                        ], startIndex: i),
-                        onMenuRequested: (Offset position) => unawaited(
-                          _showRowMenu(context, playable, i, position),
-                        ),
-                      ),
+                    sliver: ListenableBuilder(
+                      listenable: state,
+                      builder: (context, _) {
+                        final indicatorAt = CurrentTrackIndicator.forList(
+                          state,
+                          data.tracks,
+                        );
+                        return SliverList.builder(
+                          itemCount: playable.length,
+                          itemBuilder: (context, i) => AppTrackRow(
+                            key: ValueKey<String>('local-track-row-$i'),
+                            track: playable[i].track,
+                            index: i,
+                            currentIndicator: indicatorAt(i),
+                            onTap: () =>
+                                state.playQueue(data.tracks, startIndex: i),
+                            onMenuRequested: (position) => unawaited(
+                              _showRowMenu(context, playable, i, position),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 if (missing.isNotEmpty)

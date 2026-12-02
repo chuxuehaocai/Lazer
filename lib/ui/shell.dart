@@ -136,8 +136,6 @@ class _AppShellState extends State<AppShell>
   String? _backSource;
   bool _backPlayer = false;
   bool _backCommitted = false;
-  Object? _railCollectionsSource;
-  List<Playlist> _railPlaylistCache = const <Playlist>[];
   Playlist? _playlist;
 
   /// Set when the open detail is an album; the playlist pipeline renders it.
@@ -1140,7 +1138,7 @@ class _AppShellState extends State<AppShell>
     if (_artist != null && (_artistSongs || _artistReleases != null)) {
       return '$prefix:artist:${_artist!.key}:overview';
     }
-    if (_hasOpenDetail) return '$prefix:section:${_section.name}';
+    if (_hasOpenDetail) return _scopedContentKey('section:${_section.name}');
     return '$prefix:section:${_AppSection.home.name}';
   }
 
@@ -1751,7 +1749,8 @@ class _AppShellState extends State<AppShell>
     if (playlist != null) {
       return LargeScreenCollectionPage(
         state: state,
-        playlist: playlist,
+        playlist:
+            state.catalog.devicePlaylists.playlist(playlist.id) ?? playlist,
         album: _album,
       );
     }
@@ -1964,7 +1963,7 @@ class _AppShellState extends State<AppShell>
                                         fontWeight: FontWeight.w600,
                                       ),
                                 ),
-                                if (state.signedIn) ...<Widget>[
+                                if (state.activeMusicSignedIn) ...<Widget>[
                                   const SizedBox(width: 9),
                                   Transform.translate(
                                     offset: const Offset(0, 1),
@@ -2073,16 +2072,7 @@ class _AppShellState extends State<AppShell>
   }
 
   Widget _railPlaylists(AppleSemanticColors apple) {
-    final collections = state.collections;
-    if (!identical(_railCollectionsSource, collections)) {
-      _railCollectionsSource = collections;
-      _railPlaylistCache = <Playlist>[
-        if (collections.liked != null) collections.liked!,
-        ...collections.created,
-        ...collections.subscribed,
-      ];
-    }
-    final List<Playlist> playlists = _railPlaylistCache;
+    final List<Playlist> playlists = state.libraryPlaylists;
     if (playlists.isEmpty) {
       return SliverToBoxAdapter(
         child: Padding(
@@ -2287,7 +2277,11 @@ class _AppShellState extends State<AppShell>
     );
   }
 
-  String get _contentKey => '$activePlatformContentKey:$_pageContentKey';
+  // Search owns its source and reruns the committed query when that source changes.
+  String _scopedContentKey(String page) => page == 'section:search'
+      ? page
+      : '$activePlatformContentKey:$page';
+  String get _contentKey => _scopedContentKey(_pageContentKey);
   String get activePlatformContentKey => state.activeContentKey;
   String get _pageContentKey {
     if (_comments) return 'comments';

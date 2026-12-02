@@ -604,9 +604,9 @@ class SpectrumChain {
   void reset() => _resetState();
 }
 
-/// Complete PCM-to-normalized-spectrum analyzer.
-class SpectrumAnalyzer {
-  SpectrumAnalyzer({
+/// Projects one magnitude spectrum onto a display's bands and advances its envelope.
+class SpectrumBands {
+  SpectrumBands({
     int bandCount = 6,
     double sampleRate = 48000.0,
     TuningProfile? tuningProfile,
@@ -618,10 +618,7 @@ class SpectrumAnalyzer {
        tuningProfile = tuningProfile ?? TuningProfile.defaultProfile,
        reactivity = math.max(0.0, reactivity),
        noiseGateScale = math.max(0.0, noiseGateScale),
-       inputGain = math.max(0.0, inputGain),
-       _buffer = CircularBuffer(2048),
-       _fft = RealFFT(2048),
-       windowSize = 2048 {
+       inputGain = math.max(0.0, inputGain) {
     final double binWidth = this.sampleRate / windowSize;
     _baseLayout = BandLayout(
       edges: this.tuningProfile.baseEdges,
@@ -644,9 +641,10 @@ class SpectrumAnalyzer {
     );
   }
 
+  static const int fftSize = 2048;
   final int bandCount;
   final double sampleRate;
-  final int windowSize;
+  int get windowSize => fftSize;
   double reactivity;
   double noiseGateScale;
   double inputGain;
@@ -654,13 +652,8 @@ class SpectrumAnalyzer {
   late final BandLayout _layout;
   late final BandLayout _baseLayout;
   late final SpectrumChain _chain;
-  final CircularBuffer _buffer;
-  final RealFFT _fft;
 
-  void pushSamples(List<double> samples) => _buffer.push(samples);
-
-  List<double> step(double dt) {
-    final List<double> magnitudes = _fft.computeMagnitudes(_buffer.snapshot());
+  List<double> stepMagnitudes(List<double> magnitudes, double dt) {
     if (magnitudes.isEmpty) {
       return _chain.step(
         List<double>.filled(bandCount, 0),
@@ -717,9 +710,32 @@ class SpectrumAnalyzer {
     );
   }
 
+  void reset() => _chain.reset();
+}
+
+/// Standalone analyzer for callers feeding their own stream of PCM chunks.
+class SpectrumAnalyzer extends SpectrumBands {
+  SpectrumAnalyzer({
+    super.bandCount,
+    super.sampleRate,
+    super.tuningProfile,
+    super.reactivity,
+    super.noiseGateScale,
+    super.inputGain,
+  });
+
+  final CircularBuffer _buffer = CircularBuffer(SpectrumBands.fftSize);
+  final RealFFT _fft = RealFFT(SpectrumBands.fftSize);
+
+  void pushSamples(List<double> samples) => _buffer.push(samples);
+
+  List<double> step(double dt) =>
+      stepMagnitudes(_fft.computeMagnitudes(_buffer.snapshot()), dt);
+
+  @override
   void reset() {
     _buffer.reset();
-    _chain.reset();
+    super.reset();
   }
 
   static int recommendedBandCount(
@@ -848,31 +864,28 @@ class CapsuleSpringFollower {
     velocities = nextVelocities;
   }
 
-  List<double> step({required List<double> targets, required double dt}) {
-    final List<double> actualTargets = targets;
-    final double rawDt = dt;
-    final double frameDt = rawDt.clamp(0.0, 1.0 / 30.0).toDouble();
+  /// Limit a new audio target to one frame of response after a missed vsync.
+  /// A fixed target, such as rest, can advance over the full elapsed interval.
+  List<double> step({
+    required List<double> targets,
+    required double dt,
+    bool limitFrameGap = true,
+  }) {
+    final double frameDt = limitFrameGap ? dt.clamp(0.0, 1.0 / 30) : dt;
     if (frameDt <= 0) return positions;
     final double omega = 2.0 * math.pi / math.max(0.001, solver.response);
-    final double zeta = solver.dampingFraction;
-    double remaining = frameDt;
-    while (remaining > 0) {
-      final double stepDt = math.min(remaining, 1.0 / 120.0);
-      final int limit = math.min(count, actualTargets.length);
-      for (int i = 0; i < limit; i++) {
-        final ({double position, double velocity}) result =
-            CapsuleSpringSolver.solve(
-              position: positions[i],
-              velocity: velocities[i],
-              target: actualTargets[i],
-              omega: omega,
-              zeta: zeta,
-              dt: stepDt,
-            );
-        positions[i] = result.position;
-        velocities[i] = result.velocity;
-      }
-      remaining -= stepDt;
+    final int limit = math.min(count, targets.length);
+    for (int i = 0; i < limit; i++) {
+      final result = CapsuleSpringSolver.solve(
+        position: positions[i],
+        velocity: velocities[i],
+        target: targets[i],
+        omega: omega,
+        zeta: solver.dampingFraction,
+        dt: frameDt,
+      );
+      positions[i] = result.position;
+      velocities[i] = result.velocity;
     }
     return positions;
   }

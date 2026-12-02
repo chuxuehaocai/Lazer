@@ -6,6 +6,7 @@ import '../data/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_palette.dart';
 import '../theme/design_tokens.dart';
+import 'current_track_indicator.dart';
 import 'interaction_feedback.dart';
 import 'plate_art.dart';
 import '../ui/player_bar.dart';
@@ -81,10 +82,12 @@ class _TrackRowState extends State<TrackRow> with BuildSafeState<TrackRow> {
               children: [
                 SizedBox(
                   width: 32,
-                  child: Text(
-                    '${widget.index}'.padLeft(2, '0'),
-                    style: context.type.monoSm,
-                  ),
+                  child: widget.isCurrent && widget.state != null
+                      ? CurrentTrackIndicator(state: widget.state!)
+                      : Text(
+                          '${widget.index}'.padLeft(2, '0'),
+                          style: context.type.monoSm,
+                        ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 SizedBox.square(

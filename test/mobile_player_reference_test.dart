@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lazer_nextgen/data/models.dart';
+import 'package:lazer_nextgen/lyrics/line_content.dart';
 import 'package:lazer_nextgen/lyrics/lyric_document.dart';
 import 'package:lazer_nextgen/player/artwork_lyrics_layout.dart';
 import 'package:lazer_nextgen/player/now_playing_page.dart';
@@ -148,6 +149,53 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'hidden transport skips progress updates and catches up on reveal',
+    (tester) async {
+      final state = _MobileState()..isPlaying = true;
+      await _mount(tester, state, const Size(390, 844));
+      await tester.tap(find.byKey(const ValueKey('now-playing-cover')));
+      await tester.pump();
+      state.seek(9 / 180);
+      await tester.pump();
+
+      final transport = find.byKey(const ValueKey('now-playing-transport'));
+      final clock = find.descendant(
+        of: transport,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Text && (widget.data?.startsWith('0:') ?? false),
+        ),
+      );
+      final slider = find.descendant(
+        of: transport,
+        matching: find.byType(Slider),
+      );
+      expect(tester.widget<Text>(clock).data, '0:09');
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(_layout(tester).controlsVisible, isFalse);
+      final hiddenClock = tester.widget<Text>(clock);
+      final hiddenSlider = tester.widget<Slider>(slider);
+      for (var tick = 1; tick <= 10; tick++) {
+        state.seek((9000 + tick * 100) / 180000);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(tester.widget<Text>(clock), same(hiddenClock));
+        expect(tester.widget<Slider>(slider), same(hiddenSlider));
+      }
+      final activeLine = tester
+          .widgetList<LyricLineContent>(find.byType(LyricLineContent))
+          .singleWhere((line) => line.active);
+      expect(activeLine.line.text, 'The second lyric');
+      await tester.tap(find.byKey(const ValueKey('compact-player-summary')));
+      await tester.pump();
+      expect(_layout(tester).controlsVisible, isTrue);
+      expect(tester.widget<Text>(clock).data, '0:10');
+      expect(tester.widget<Slider>(slider).value, 10 / 180);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'player keeps one palette across phone and desktop presentations',

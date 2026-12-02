@@ -98,6 +98,27 @@ void main() {
       expect(boostedOutput[3], greaterThan(baselineOutput[3]));
     });
 
+    test('independent band envelopes can consume the same FFT result', () {
+      final samples = List<double>.generate(
+        SpectrumBands.fftSize,
+        (i) =>
+            .007 * math.sin(2 * math.pi * 240 * i / 44100) +
+            .01 * math.sin(2 * math.pi * 5800 * i / 44100),
+      );
+      final magnitudes = RealFFT().computeMagnitudes(samples);
+      for (final count in [12, 3]) {
+        final bands = SpectrumBands(bandCount: count, sampleRate: 44100);
+        final separate = SpectrumAnalyzer(bandCount: count, sampleRate: 44100);
+        for (var frame = 0; frame < 5; frame++) {
+          separate.pushSamples(samples);
+          expect(
+            bands.stepMagnitudes(magnitudes, 1 / 60),
+            separate.step(1 / 60),
+          );
+        }
+      }
+    });
+
     test('thirty-six-band analyzer keeps every output in range', () {
       final analyzer = SpectrumAnalyzer(bandCount: 36);
       analyzer.pushSamples(

@@ -1383,6 +1383,40 @@ class _SettingsOverview extends StatelessWidget {
                     ),
                   ),
                 ),
+              _AppSettingRow(
+                key: const ValueKey('playlist-creation-mode-setting'),
+                label: '默认歌单类型',
+                subtitle: '创建歌单时选择保存到平台账号或本机。',
+                trailing: SettingsChoice<PlaylistCreationMode>(
+                  value: state.playlistCreationMode,
+                  items: const [
+                    DropdownMenuItem(
+                      value: PlaylistCreationMode.ask,
+                      child: TrText('每次询问'),
+                    ),
+                    DropdownMenuItem(
+                      value: PlaylistCreationMode.singlePlatform,
+                      child: TrText('单平台歌单'),
+                    ),
+                    DropdownMenuItem(
+                      value: PlaylistCreationMode.crossPlatform,
+                      child: TrText('跨平台歌单'),
+                    ),
+                  ],
+                  onChanged: (value) async {
+                    if (value == null) return;
+                    try {
+                      await state.setPlaylistCreationMode(value);
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: TrText('操作失败，请稍后重试。')),
+                        );
+                      }
+                    }
+                  },
+                ),
+              ),
               if (state.deviceIsTelevision || state.surface == AppSurface.tv)
                 _AppSwitchRow(
                   key: const ValueKey('tv-exit-action'),
@@ -1838,7 +1872,7 @@ class _SettingsOverview extends StatelessWidget {
             context,
             key: const ValueKey('open-plugin-manager'),
             title: '插件管理', // i18n:key
-            subtitle: '导入 ZIP、启用或卸载 Lua 音乐平台', // i18n:key
+            subtitle: '导入 ZIP、启用或卸载 Lua 或 Wasm 插件', // i18n:key
             leading: AppleIconTile(
               icon: Icons.extension_rounded,
               color: apple.accent,

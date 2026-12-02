@@ -8,6 +8,19 @@ import 'package:archive/archive.dart';
 import 'plugin_manifest.dart';
 
 const maxPluginArchiveBytes = 16 * 1024 * 1024;
+const maxPluginFileBytes = 2 * 1024 * 1024;
+const maxPluginUnpackedBytes = 8 * 1024 * 1024;
+const maxPluginFiles = 256;
+
+void validateWasmModuleBytes(Uint8List bytes) {
+  const header = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  if (bytes.length > maxPluginFileBytes) throw const FormatException('插件解压后体积过大。');
+  for (var i = 0; i < header.length; i++) {
+    if (bytes.length <= i || bytes[i] != header[i]) {
+      throw const FormatException('Wasm 插件入口必须是 WebAssembly v1 二进制模块。');
+    }
+  }
+}
 
 /// Static frontend source is data, never evaluated by the Flutter host.
 bool isPluginTextResource(String name) =>
@@ -21,6 +34,13 @@ bool isPluginTextResource(String name) =>
       '.js',
       '.svg',
     ].any(name.endsWith);
+
+bool isAllowedPluginFile(PluginManifest manifest, String name) =>
+    name == 'manifest.json' || name == 'LICENSE' || isPluginTextResource(name) ||
+    switch (manifest.runtime) {
+      PluginRuntimeKind.lua => name.endsWith('.lua'),
+      PluginRuntimeKind.wasm => name == manifest.entry,
+    };
 
 class PluginPackage {
   const PluginPackage(
@@ -48,41 +68,42 @@ PluginPackage decodePluginPackage(Uint8List bytes) {
   }
   final archive = _openPluginZip(bytes);
   final raw = <String, Uint8List>{};
+  final names = <String>{};
+  var total = 0;
   for (final file in archive) {
     if (!file.isFile || file.isSymbolicLink) continue;
     final name = _pluginZipName(file.name);
     if (name == null) continue;
-    final content = file.content;
-    raw[name] = content;
-  }
-  final files = _hoistPluginRoot(raw);
-  if (files.length > 256) throw const FormatException('插件文件过多。');
-  final names = <String>{};
-  var total = 0;
-  for (final entry in files.entries) {
-    final name = entry.key;
     if (!PluginManifest.safePath(name) || !names.add(name.toLowerCase())) {
       throw const FormatException('插件包含不安全或重复的文件路径。');
     }
-    total += entry.value.length;
-    if (total > 8 * 1024 * 1024 || entry.value.length > 2 * 1024 * 1024) {
+    if (names.length > maxPluginFiles) {
+      throw const FormatException('插件文件过多。');
+    }
+    // Check the ZIP's stated size before inflation, then check the actual bytes.
+    if (file.size > maxPluginFileBytes ||
+        total + file.size > maxPluginUnpackedBytes) {
       throw const FormatException('插件解压后体积过大。');
     }
-    if (name != 'manifest.json' &&
-        !name.endsWith('.lua') &&
-        !isPluginTextResource(name) &&
-        name != 'LICENSE') {
-      throw const FormatException('插件仅支持 Lua 源码与说明文件。');
+    final content = file.content;
+    total += content.length;
+    if (content.length != file.size || total > maxPluginUnpackedBytes) {
+      throw const FormatException('插件解压后体积过大。');
     }
+    raw[name] = content;
   }
+  final files = _hoistPluginRoot(raw);
   final manifestBytes = files['manifest.json'];
   if (manifestBytes == null) {
     throw const FormatException('ZIP 根目录缺少 manifest.json。');
   }
   final manifest = PluginManifest.decode(utf8.decode(manifestBytes));
-  if (!files.containsKey(manifest.entry)) {
-    throw const FormatException('缺少插件入口。');
+  final module = files[manifest.entry];
+  if (module == null) throw const FormatException('缺少插件入口。');
+  if (files.keys.any((name) => !isAllowedPluginFile(manifest, name))) {
+    throw const FormatException('插件包含与运行时不匹配的文件。');
   }
+  if (manifest.runtime == PluginRuntimeKind.wasm) validateWasmModuleBytes(module);
   return PluginPackage(
     manifest,
     files,
@@ -117,9 +138,6 @@ String? _pluginZipName(String raw) {
   var name = raw.replaceAll('\\', '/').trim();
   while (name.startsWith('./')) {
     name = name.substring(2);
-  }
-  while (name.startsWith('/')) {
-    name = name.substring(1);
   }
   if (name.isEmpty || name.endsWith('/')) return null;
   final lower = name.toLowerCase();

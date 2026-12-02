@@ -1,6 +1,6 @@
 import '../theme/lazer_theme.dart';
 import '../ui/layout_system.dart';
-import 'lua_plugin_runtime.dart';
+import 'plugin_runtime.dart';
 
 /// The host-side result of a plugin theme operation.
 class LuaThemeBundle {
@@ -12,7 +12,7 @@ class LuaThemeBundle {
   bool get isEmpty => theme == null && layout == null;
 }
 
-/// Loads a declarative skin from a Lua plugin without exposing Flutter types.
+/// Loads a declarative skin from a plugin without exposing Flutter types.
 ///
 /// A plugin may return an inline `theme`/`layout` object from `describe`, or
 /// declare `theme = true` / `{operation = "theme"}` and return the bundle from
@@ -20,7 +20,7 @@ class LuaThemeBundle {
 /// optional skin never prevents the music gateway from starting.
 abstract final class LuaThemeEngine {
   static Future<LuaThemeBundle?> load(
-    LuaPluginRuntime runtime,
+    PluginRuntime runtime,
     Object? description,
   ) async {
     if (description is! Map) return null;

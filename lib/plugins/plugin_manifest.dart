@@ -31,15 +31,36 @@ enum PluginType {
   };
 }
 
+enum PluginRuntimeKind { lua, wasm }
+
 /// The portable, versioned contract shipped at the root of a plugin ZIP.
 class PluginManifest {
-  PluginManifest.fromJson(Map<String, dynamic> json)
+  factory PluginManifest.fromJson(Map<String, dynamic> json) {
+    final runtime = switch (json['runtime']) {
+      null when !json.containsKey('runtime') => PluginRuntimeKind.lua,
+      'lua' => PluginRuntimeKind.lua,
+      'wasm' => PluginRuntimeKind.wasm,
+      _ => throw const FormatException('不支持此插件运行时。'),
+    };
+    if (runtime == PluginRuntimeKind.wasm && json.containsKey('permissions')) {
+      final permissions = json['permissions'];
+      // Wasm plugins reach the host through lazer.host_call, so they declare
+      // the same permission fields as Lua. Reject a malformed permission block
+      // here rather than silently granting nothing.
+      if (permissions is! Map) {
+        throw const FormatException('插件清单无效，或不支持该插件 API 版本。');
+      }
+    }
+    return PluginManifest._(json, runtime);
+  }
+
+  PluginManifest._(Map<String, dynamic> json, this.runtime)
     : id = json['id'] as String? ?? '',
       name = json['name'] as String? ?? '',
       version = json['version'] as String? ?? '',
       description = json['description'] as String? ?? '',
       author = json['author'] as String? ?? '',
-      entry = json['entry'] as String? ?? 'main.lua',
+      entry = json['entry'] as String? ?? 'main.${runtime.name}',
       apiVersion = (json['apiVersion'] as num?)?.toInt() ?? 0,
       provider = json['provider'] as String? ?? '',
       type = PluginType.parse(json['type'] as String?),
@@ -65,6 +86,7 @@ class PluginManifest {
       ),
       storage = (json['permissions'] as Map?)?['storage'] == true,
       appearance = (json['permissions'] as Map?)?['appearance'] == true,
+      navigation = (json['permissions'] as Map?)?['navigation'] == true,
       filesystem =
           (json['permissions'] as Map?)?['filesystem'] == true ||
           (json['permissions'] as Map?)?['files'] == true ||
@@ -77,13 +99,14 @@ class PluginManifest {
               (RegExp(r'^[a-z][a-z0-9_-]{1,39}$').hasMatch(provider) &&
                   provider != 'local');
     if (!RegExp(r'^[a-z][a-z0-9_.-]{2,79}$').hasMatch(id) ||
+        !safePath(id) ||
         !providerOk ||
         name.trim().isEmpty ||
         name.length > 100 ||
         !RegExp(r'^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$').hasMatch(version) ||
         apiVersion != 1 ||
         !safePath(entry) ||
-        !entry.endsWith('.lua') ||
+        !entry.endsWith('.${runtime.name}') ||
         dataPermissions.length > dataScopes.length ||
         dataPermissions.toSet().length != dataPermissions.length ||
         dataPermissions.any((scope) => !dataScopes.contains(scope)) ||
@@ -163,6 +186,7 @@ class PluginManifest {
   ///
   /// 老清单没有这个字段时按 `gateway` 处理，跟引入它之前的行为一致。
   final PluginType type;
+  final PluginRuntimeKind runtime;
   final int apiVersion;
   final List<String> capabilities,
       auth,
@@ -178,6 +202,9 @@ class PluginManifest {
   /// is app-wide chrome, so the grant belongs to the install decision the
   /// listener already makes, not to a mid-playback dialog.
   final bool appearance;
+
+  /// Allows Lua to open and dismiss public built-in pages in the main window.
+  final bool navigation;
   final List<String> dataPermissions;
   static const Set<String> dataScopes = {
     'library',
@@ -186,6 +213,13 @@ class PluginManifest {
     'native_audio',
     'native_control',
   };
+
+  // Windows device names and trailing dots alias files outside the logical
+  // ZIP namespace even when the entry has an ordinary extension.
+  static final _deviceName = RegExp(
+    r'^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)',
+    caseSensitive: false,
+  );
 
   static bool safePath(String path) =>
       path.isNotEmpty &&
@@ -202,8 +236,16 @@ class PluginManifest {
                 p != '..' &&
                 !p.endsWith('.') &&
                 !p.endsWith(' ') &&
+                !_deviceName.hasMatch(p) &&
                 !RegExp(r'[\x00-\x1f<>"|?*]').hasMatch(p),
           );
+
+  /// An empty manifest is not a way to grant Wasm host access later.
+  void checkHostGrant(bool granted) {
+    if (granted && runtime == PluginRuntimeKind.wasm) {
+      throw const PluginException('Wasm v1 插件不支持宿主权限。');
+    }
+  }
 
   bool permits(Uri uri) =>
       uri.scheme == 'https' &&
@@ -297,6 +339,7 @@ class PluginManifest {
     'version': version,
     'description': description,
     'author': author,
+    'runtime': runtime.name,
     'entry': entry,
     'apiVersion': apiVersion,
     'provider': provider,
@@ -313,6 +356,7 @@ class PluginManifest {
       'storage': storage,
       'filesystem': filesystem,
       'appearance': appearance,
+      if (navigation) 'navigation': true,
     },
   };
 }

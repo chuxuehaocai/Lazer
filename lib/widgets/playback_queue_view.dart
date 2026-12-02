@@ -12,6 +12,7 @@ import 'accessible_controls.dart';
 import 'apple_like_waves.dart';
 import 'apple_ui.dart';
 import 'copyable_song_title.dart';
+import 'current_track_indicator.dart';
 import 'interaction_feedback.dart';
 import 'plate_art.dart';
 import '../theme/shape_scale.dart';
@@ -120,7 +121,7 @@ class _PlaybackQueueViewState extends State<PlaybackQueueView> {
         // The getter returns an immutable snapshot; take it once per rebuild,
         // rather than copying the entire queue for every visible row.
         final List<Track> queue = state.queue;
-        final int currentIndex = state.queueIndex;
+        final int currentIndex = state.current == null ? -1 : state.queueIndex;
         _scheduleLocate();
         return SafeArea(
           top: false,
@@ -198,13 +199,13 @@ class _PlaybackQueueViewState extends State<PlaybackQueueView> {
                             padding: const EdgeInsets.fromLTRB(10, 0, 10, 72),
                             itemCount: queue.length,
                             itemBuilder: (BuildContext context, int i) => _QueueRow(
+                              key: ValueKey('queue-row-${queue[i].id}-$i'),
                               track: queue[i],
                               index: i,
                               state: state,
                               // The queue may contain the same song twice; only the slot
                               // the transport is actually at is the current one.
                               isCurrent: i == currentIndex,
-                              playing: state.playing && i == currentIndex,
                               onTap: () => state.playTrackAt(i),
                             ),
                           ),
@@ -242,11 +243,11 @@ class _PlaybackQueueViewState extends State<PlaybackQueueView> {
 
 class _QueueRow extends StatefulWidget {
   const _QueueRow({
+    super.key,
     required this.track,
     required this.index,
     required this.state,
     required this.isCurrent,
-    required this.playing,
     required this.onTap,
   });
 
@@ -254,7 +255,6 @@ class _QueueRow extends StatefulWidget {
   final int index;
   final AppState state;
   final bool isCurrent;
-  final bool playing;
   final VoidCallback onTap;
 
   @override
@@ -289,7 +289,9 @@ class _QueueRowState extends State<_QueueRow> with BuildSafeState<_QueueRow> {
                   : highlighted
                   ? apple.fill
                   : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context))),
+              borderRadius: BorderRadius.circular(
+                AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context)),
+              ),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: feedbackAction(context, widget.onTap),
@@ -308,16 +310,14 @@ class _QueueRowState extends State<_QueueRow> with BuildSafeState<_QueueRow> {
                         children: <Widget>[
                           SizedBox(
                             width: 24,
-                            child: current && widget.playing
-                                ? _PlayingBars(state: widget.state)
+                            child: current
+                                ? CurrentTrackIndicator(state: widget.state)
                                 : Text(
                                     '${widget.index + 1}'.padLeft(2, '0'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.labelSmall?.copyWith(
-                                      color: current
-                                          ? apple.accent
-                                          : apple.secondaryLabel,
+                                      color: apple.secondaryLabel,
                                       fontFeatures: const <FontFeature>[
                                         FontFeature.tabularFigures(),
                                       ],
@@ -398,7 +398,12 @@ class _QueueRowState extends State<_QueueRow> with BuildSafeState<_QueueRow> {
                       Positioned.fill(
                         child: IgnorePointer(
                           child: TvFocusOutline(
-                            borderRadius: BorderRadius.circular(AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context))),
+                            borderRadius: BorderRadius.circular(
+                              AppleShape.cardRadiusOf(
+                                context,
+                                LazerThemeTokens.of(context),
+                              ),
+                            ),
                             width: 2,
                           ),
                         ),
@@ -459,97 +464,5 @@ class _QueueRowState extends State<_QueueRow> with BuildSafeState<_QueueRow> {
     final RenderBox? box = context.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     _openMenu(box.localToGlobal(box.size.center(Offset.zero)));
-  }
-}
-
-/// Three tiny animated bars marking the active track.
-///
-/// Driven by the discrete 100 ms tick lane instead of a repeating
-/// AnimationController: a perpetual 60 fps ticker would keep the UI isolate
-/// busy for a decorative indicator. Implicit 220 ms steps keep the living feel
-/// without a busy loop.
-class _PlayingBars extends StatefulWidget {
-  const _PlayingBars({required this.state});
-
-  final AppState state;
-
-  @override
-  State<_PlayingBars> createState() => _PlayingBarsState();
-}
-
-class _PlayingBarsState extends State<_PlayingBars>
-    with BuildSafeState<_PlayingBars> {
-  int _step = 0;
-  bool _listening = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final enabled =
-        TickerMode.valuesOf(context).enabled &&
-        !MediaQuery.disableAnimationsOf(context);
-    if (enabled == _listening) return;
-    _listening = enabled;
-    if (enabled) {
-      widget.state.ticks.addListener(_advance);
-    } else {
-      widget.state.ticks.removeListener(_advance);
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _PlayingBars oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_listening && oldWidget.state != widget.state) {
-      oldWidget.state.ticks.removeListener(_advance);
-      widget.state.ticks.addListener(_advance);
-    }
-  }
-
-  void _advance() {
-    if (mounted) setState(() => _step = (_step + 1) % 4);
-  }
-
-  @override
-  void dispose() {
-    if (_listening) widget.state.ticks.removeListener(_advance);
-    super.dispose();
-  }
-
-  static const List<List<double>> _pattern = <List<double>>[
-    <double>[5, 11, 8],
-    <double>[9, 6, 12],
-    <double>[12, 10, 5],
-    <double>[7, 12, 9],
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final AppleSemanticColors apple = AppleSemanticColors.of(context);
-    final List<double> heights = _pattern[_step];
-    return ExcludeSemantics(
-      child: RepaintBoundary(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: <Widget>[
-            for (int i = 0; i < 3; i++)
-              AnimatedContainer(
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : AppleSpring.responsive.duration,
-                curve: const AppleSpringCurve(),
-                width: 2.5,
-                height: heights[i],
-                margin: const EdgeInsets.only(right: 2.5),
-                decoration: BoxDecoration(
-                  color: apple.accent,
-                  borderRadius: const BorderRadius.all(Radius.circular(2)),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
   }
 }

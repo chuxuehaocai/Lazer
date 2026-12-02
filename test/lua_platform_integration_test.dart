@@ -16,6 +16,7 @@ import 'package:lazer_nextgen/data/catalog.dart';
 import 'package:lazer_nextgen/data/audio_quality.dart';
 import 'package:lazer_nextgen/data/models.dart';
 import 'package:lazer_nextgen/local/local_library.dart';
+import 'package:lazer_nextgen/network/network_sources_controller.dart';
 import 'package:lazer_nextgen/audio/hifi_controller.dart';
 import 'package:lazer_nextgen/plugins/plugin_manager.dart';
 import 'package:lazer_nextgen/state/app_state.dart';
@@ -614,6 +615,103 @@ void main() {
       }
     },
   );
+
+  test('local selection restores a mixed queue by owner, file and station', () async {
+    final plugins = manager();
+    await plugins.importZip(_package(source: _musicSource));
+    final alpha = plugins.gateways.first;
+    final beta = plugins.gateways.last;
+    final file = await File.fromUri(
+      directory.uri.resolve('download.flac'),
+    ).writeAsBytes([1, 2]);
+    final library = LocalLibrary(
+      supportDirectory: () async => directory,
+      documentsDirectory: () async => directory,
+    );
+    final network = NetworkSourcesController(supportDirectory: () async => directory, persist: false);
+    final station = await network.addStation(name: 'Radio', url: 'https://radio.test/live');
+    final radio = station.toTrack();
+    Track song(MusicId id, String title, {String? path}) => Track(
+      id: id.cacheKey,
+      title: title,
+      artist: 'Listener',
+      album: 'Music',
+      duration: const Duration(minutes: 3),
+      coverSeed: 1,
+      localPath: path,
+    );
+    final a = song(alpha.id(MusicEntityKind.song, '42'), 'Alpha', path: file.path);
+    final b = song(beta.id(MusicEntityKind.song, '42'), 'Beta');
+    MusicId retired(String value) => MusicId(provider: alpha.provider.id, connection: 'removed', kind: MusicEntityKind.song, value: value);
+    final downloaded = song(retired('42'), 'Original title');
+    final missing = song(retired('another'), 'Missing', path: file.path);
+    await library.addTracks([
+      LocalTrack(
+        track: song(retired('42'), 'File tags'),
+        path: file.path,
+        source: LocalTrackSource.download,
+        modifiedAt: DateTime.now(),
+        addedAt: DateTime.now(),
+      ),
+    ]);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('lazer_music_connection', 'local:local');
+    final mixed = [a, downloaded, b, radio, missing];
+    await prefs.setString(playbackQueueKey, jsonEncode({
+      'tracks': mixed.map((t) => t.toJson()).toList(),
+      'index': 0,
+      'playing': true,
+      'positionMs': 42000,
+    }));
+    await prefs.setString('lazer_recent_tracks_v1', jsonEncode([
+      downloaded.toJson(), missing.toJson(), radio.toJson(), {'id': 'broken'},
+      song(alpha.id(MusicEntityKind.album, '42'), 'Album').toJson(),
+      b.toJson(), downloaded.toJson(),
+    ]));
+    final engine = _Engine();
+    final app = AppState(
+      catalog: _MusicCatalog(Directory('${directory.path}/catalog')),
+      pluginManager: plugins,
+      localLibrary: library,
+      networkSources: network,
+      audioEngine: engine,
+      artworkSeedLoader: (_) async => null,
+    );
+    try {
+      await app.bootstrap();
+      await _waitFor(() => app.recentTracks.firstOrNull?.id == a.id);
+      expect(app.activeConnectionKey, 'local:local');
+      expect(app.queue.map((t) => t.id), mixed.map((t) => t.id));
+      expect(engine.urls.single, contains('/alpha/'));
+      expect(engine.position, const Duration(seconds: 42));
+      expect(app.recentTracks.map((t) => t.id), [a.id, downloaded.id, radio.id, b.id]);
+      expect(app.recentTracks.first.localPath, isNull);
+      expect(app.recentTracks[1].localPath, file.path);
+      expect(app.recentTracks[1].title, 'Original title');
+      app.next();
+      await _waitFor(() => app.recentTracks.first.id == downloaded.id);
+      expect(engine.urls.last, file.uri.toString());
+      await app.selectMusicConnection(GatewayRegistry.keyOf(alpha));
+      app.next();
+      await _waitFor(() => app.recentTracks.first.id == b.id);
+      expect(engine.urls.last, contains('/beta/'));
+      app.next();
+      await _waitFor(() => app.recentTracks.first.id == radio.id);
+      expect(Uri.parse(engine.urls.last).pathSegments.last, radio.id);
+      await network.removeStation(station.id);
+      expect(app.recentTracks.map((t) => t.id), [b.id, downloaded.id, a.id]);
+      final opens = engine.urls.length;
+      app.playQueue([missing]);
+      await _waitFor(() => app.playbackFailure?.trackId == missing.id);
+      expect(engine.urls.length, opens);
+    } finally {
+      app.pause();
+      await app.flushPersistence();
+      await app.catalog.cache.settle();
+      app.dispose();
+      library.dispose();
+    }
+  });
 
   testWidgets(
     'the login platform picker can select local without signing out',

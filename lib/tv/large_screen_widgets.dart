@@ -215,6 +215,7 @@ class LargeScreenArtwork extends StatelessWidget {
     this.icon = Icons.music_note_rounded,
     this.iconScale = .22,
     this.fadeIn = false,
+    this.currentIndicator,
   });
 
   final String? url;
@@ -229,6 +230,7 @@ class LargeScreenArtwork extends StatelessWidget {
   final IconData icon;
   final double iconScale;
   final bool fadeIn;
+  final CurrentTrackIndicator? currentIndicator;
 
   @override
   Widget build(BuildContext context) {
@@ -286,12 +288,13 @@ class LargeScreenArtwork extends StatelessWidget {
                 (BuildContext context, Object error, StackTrace? stack) =>
                     fallback,
           );
-    return ClipRRect(
+    final clipped = ClipRRect(
       borderRadius: circular
           ? BorderRadius.circular(AppleShape.r(context, size / 2))
           : BorderRadius.circular(AppleShape.r(context, radius)),
       child: SizedBox(width: size, height: artHeight, child: art),
     );
+    return currentIndicator?.overArtwork(context, clipped) ?? clipped;
   }
 }
 
@@ -354,7 +357,9 @@ class _LargeScreenFeatureCardState extends State<LargeScreenFeatureCard>
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: const Color(0xFF1C1C1E),
-            borderRadius: BorderRadius.circular(18 * AppleShape.scaleOf(context)),
+            borderRadius: BorderRadius.circular(
+              18 * AppleShape.scaleOf(context),
+            ),
             boxShadow: <BoxShadow>[
               BoxShadow(
                 color: Colors.black.withValues(alpha: _focused ? .34 : .2),
@@ -492,7 +497,9 @@ class _LargeScreenMediaCardState extends State<LargeScreenMediaCard>
                   : AppleSpring.responsive.duration,
               curve: const AppleSpringCurve(),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16 * AppleShape.scaleOf(context)),
+                borderRadius: BorderRadius.circular(
+                  16 * AppleShape.scaleOf(context),
+                ),
                 boxShadow: <BoxShadow>[
                   if (_focused)
                     BoxShadow(
@@ -653,10 +660,10 @@ class LargeScreenTrackRow extends StatefulWidget {
     required this.index,
     required this.title,
     required this.artist,
+    this.rank,
     this.imageUrl,
     this.duration,
-    this.current = false,
-    this.playing = false,
+    this.currentIndicator,
     this.onTap,
     this.trailing,
     this.leading,
@@ -666,12 +673,13 @@ class LargeScreenTrackRow extends StatefulWidget {
   });
 
   final int index;
+  final int? rank;
   final String title;
   final String artist;
   final String? imageUrl;
   final Duration? duration;
-  final bool current;
-  final bool playing;
+  final CurrentTrackIndicator? currentIndicator;
+  bool get current => currentIndicator != null;
   final VoidCallback? onTap;
   final Widget? trailing;
   final Widget? leading;
@@ -764,7 +772,9 @@ class _LargeScreenTrackRowState extends State<LargeScreenTrackRow>
                 : _focused
                 ? apple.fill
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(12 * AppleShape.scaleOf(context)),
+            borderRadius: BorderRadius.circular(
+              12 * AppleShape.scaleOf(context),
+            ),
           ),
           child: Row(
             children: <Widget>[
@@ -780,16 +790,10 @@ class _LargeScreenTrackRowState extends State<LargeScreenTrackRow>
                             ? apple.accent
                             : apple.tertiaryLabel,
                       )
-                    : widget.current
-                    ? Icon(
-                        widget.playing
-                            ? Icons.graphic_eq_rounded
-                            : Icons.pause_rounded,
-                        size: 18,
-                        color: apple.accent,
-                      )
+                    : widget.rank == null && widget.current
+                    ? widget.currentIndicator
                     : Text(
-                        '${widget.index + 1}',
+                        '${widget.rank ?? widget.index + 1}',
                         textAlign: TextAlign.center,
                         style: LargeScreenType.rowMeta(context).copyWith(
                           fontFeatures: const <FontFeature>[
@@ -807,6 +811,9 @@ class _LargeScreenTrackRowState extends State<LargeScreenTrackRow>
                 size: 44,
                 radius: 9,
                 iconScale: .34,
+                currentIndicator: widget.rank != null && !widget.selectionMode
+                    ? widget.currentIndicator
+                    : null,
               ),
               const SizedBox(width: 14),
               Expanded(

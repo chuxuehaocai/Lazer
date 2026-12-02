@@ -395,7 +395,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('hidden queue indicators stop listening to playback ticks', (
+  testWidgets('queue indicators leave the playhead tick lane idle', (
     tester,
   ) async {
     final state = _InteractionState()
@@ -408,7 +408,7 @@ void main() {
         reduced: false,
       ),
     );
-    expect(state.tickLane.subscriptions, 1);
+    expect(state.tickLane.subscriptions, 0);
     await tester.pumpWidget(
       _host(
         TickerMode(enabled: false, child: PlaybackQueueView(state: state)),

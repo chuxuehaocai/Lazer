@@ -22,8 +22,12 @@ class SerializedSemanticsRecorder {
     commits++;
     final candidate = {..._accepted, ...updates};
     final reachable = <int>{};
+    final repeated = <int>{};
     void visit(int id) {
-      if (!reachable.add(id)) return;
+      if (!reachable.add(id)) {
+        repeated.add(id);
+        return;
+      }
       for (final child in candidate[id] ?? const <int>[]) {
         visit(child);
       }
@@ -32,9 +36,17 @@ class SerializedSemanticsRecorder {
     visit(0);
     final orphans = updates.keys.where((id) => !reachable.contains(id));
     final missing = reachable.where((id) => !candidate.containsKey(id));
-    if (orphans.isNotEmpty || missing.isNotEmpty) {
+    if (orphans.isNotEmpty || missing.isNotEmpty || repeated.isNotEmpty) {
+      final parents = {
+        for (final child in repeated)
+          child: [
+            for (final parent in candidate.entries)
+              if (parent.value.contains(child)) parent.key,
+          ],
+      };
       errors.add(
-        'commit $commits: orphan=${orphans.toList()}, missing=${missing.toList()}',
+        'commit $commits: orphan=${orphans.toList()}, '
+        'missing=${missing.toList()}, repeated=$parents',
       );
       return; // A rejected AXTree update cannot become the next baseline.
     }

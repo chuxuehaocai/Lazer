@@ -5,24 +5,36 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../animation/apple_modal.dart';
 
+import '../data/catalog.dart' show UserCollections;
 import '../data/models.dart';
+import '../gateway/music_gateway.dart';
 import '../l10n/app_localizations.dart';
-import '../ui/login.dart';
 import '../state/app_state.dart';
 import '../theme/apple_design.dart';
 import '../theme/lazer_theme.dart';
 import 'artwork_image.dart';
 import '../theme/shape_scale.dart';
 
-/// The official client's "收藏到歌单" flow: pick one of the account's cloud
-/// playlists, or create a new one on the spot and add [track] to it.
-///
-/// The playlist lives on the service, so the same list shows up on every
-/// device after [AppState.refreshCollections] runs.
+/// Adds [track] to an existing playlist or creates a playlist for it.
 Future<void> showAddToPlaylistDialog(
   BuildContext context,
   AppState state, {
   required Track track,
+}) => _showPlaylistDialog(context, state, track: track);
+
+/// Creates an empty playlist from the library.
+Future<void> showCreatePlaylistDialog(BuildContext context, AppState state) =>
+    _showPlaylistDialog(context, state);
+
+Future<void> showCreateCloudPlaylistDialog(
+  BuildContext context,
+  AppState state,
+) => showCreatePlaylistDialog(context, state);
+
+Future<void> _showPlaylistDialog(
+  BuildContext context,
+  AppState state, {
+  Track? track,
 }) async {
   final Brightness brightness = Theme.of(context).brightness;
   final Color accent = state.accentSeed ?? AppleColors.musicRed;
@@ -37,31 +49,6 @@ Future<void> showAddToPlaylistDialog(
         ui: state.pluginTheme ?? LazerThemeTokens.apple,
       ),
       child: _AddToPlaylistDialog(state: state, track: track),
-    ),
-  );
-  if (!context.mounted) return;
-  _showResult(context, result);
-}
-
-/// Standalone "新建歌单" from 资料库: creates the playlist on the account
-/// without requiring a song to add first.
-Future<void> showCreateCloudPlaylistDialog(
-  BuildContext context,
-  AppState state,
-) async {
-  final Brightness brightness = Theme.of(context).brightness;
-  final Color accent = state.accentSeed ?? AppleColors.musicRed;
-  final Object? result = await showAppleDialog<Object>(
-    context: context,
-    barrierColor: Colors.black.withValues(alpha: .32),
-    builder: (BuildContext context) => Theme(
-      data: buildAppleTheme(
-        brightness: brightness,
-        seedAccent: accent,
-        fonts: state.fontPreferences,
-        ui: state.pluginTheme ?? LazerThemeTokens.apple,
-      ),
-      child: _AddToPlaylistDialog(state: state),
     ),
   );
   if (!context.mounted) return;
@@ -96,22 +83,43 @@ class _AddToPlaylistDialog extends StatefulWidget {
   State<_AddToPlaylistDialog> createState() => _AddToPlaylistDialogState();
 }
 
+enum _PlaylistStep { pick, chooseType, create }
+
+// A gateway can change the account it represents without changing instance.
+typedef _PlaylistSource = ({MusicGateway? gateway, String? namespace});
+
 class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
     with BuildSafeState<_AddToPlaylistDialog> {
   final TextEditingController _name = TextEditingController();
-  bool _creating = false;
+  _PlaylistStep _step = _PlaylistStep.pick;
+  PlaylistCreationMode _type = PlaylistCreationMode.crossPlatform;
+  bool _remember = false;
   bool _private = false;
   bool _busy = false;
   bool _loading = false;
   bool _loadFailed = false;
+  int _loadVersion = 0;
+  UserCollections _collections = UserCollections.empty;
+  late _PlaylistSource _source;
   String? _error;
   String? _busyPlaylistId;
   Playlist? _createdPlaylist;
-  String? _createdConnection;
-  int? _createdAccount;
+  _PlaylistSource? _createdSource;
 
   AppState get state => widget.state;
   bool get _routeActive => mounted && ModalRoute.of(context)?.isActive == true;
+
+  _PlaylistSource get _currentSource {
+    final gateway = state.playlistGatewayFor(widget.track);
+    return (gateway: gateway, namespace: gateway?.cacheNamespace);
+  }
+
+  bool _supports(MusicCapability capability) {
+    final gateway = _source.gateway;
+    return gateway != null &&
+        gateway.user != null &&
+        gateway.supports(capability);
+  }
 
   void _closeDialog([Object? result]) {
     if (!_routeActive) return;
@@ -127,52 +135,121 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
   @override
   void initState() {
     super.initState();
-    _creating = widget.track == null;
-    if (state.signedIn && widget.track != null) {
+    _source = _currentSource;
+    if (widget.track == null) {
+      _startCreating();
+    } else {
       unawaited(_loadCollections());
     }
+    state.addListener(_libraryChanged);
   }
 
   @override
   void dispose() {
+    state.removeListener(_libraryChanged);
     _name.dispose();
     super.dispose();
   }
 
+  void _libraryChanged() {
+    final source = _currentSource;
+    final changed = source != _source;
+    setState(() {
+      if (!changed) return;
+      _source = source;
+      _collections = UserCollections.empty;
+      _loading = false;
+      _loadFailed = false;
+      if (_step != _PlaylistStep.pick &&
+          _type == PlaylistCreationMode.singlePlatform &&
+          !_busy &&
+          _createdPlaylist == null) {
+        _chooseType();
+      }
+    });
+    if (changed && widget.track != null) unawaited(_loadCollections());
+  }
+
+  void _chooseType() {
+    _step = _PlaylistStep.chooseType;
+    _type = _supports(MusicCapability.editPlaylists)
+        ? PlaylistCreationMode.singlePlatform
+        : PlaylistCreationMode.crossPlatform;
+    _remember = false;
+    _error = null;
+  }
+
+  void _startCreating() {
+    final preferred = state.playlistCreationMode;
+    if (preferred == PlaylistCreationMode.ask ||
+        (preferred == PlaylistCreationMode.singlePlatform &&
+            !_supports(MusicCapability.editPlaylists))) {
+      _chooseType();
+    } else {
+      _step = _PlaylistStep.create;
+      _type = preferred;
+      _remember = false;
+      _error = null;
+    }
+  }
+
+  void _cancelCreation() {
+    if (_busy || widget.track == null) {
+      _closeDialog();
+      return;
+    }
+    final refresh = _createdSource != null;
+    setState(() {
+      _step = _PlaylistStep.pick;
+      _createdPlaylist = null;
+      _createdSource = null;
+      _error = null;
+    });
+    if (refresh) unawaited(_loadCollections());
+  }
+
   Future<void> _loadCollections() async {
-    if (_loading) return;
-    if (state.collections.created.isNotEmpty ||
-        state.collections.liked != null) {
+    final version = ++_loadVersion;
+    if (!_supports(MusicCapability.editPlaylists) &&
+        !_supports(MusicCapability.favorites)) {
       return;
     }
     setState(() {
       _loading = true;
       _loadFailed = false;
-      _error = null;
     });
     try {
-      await state.refreshCollections();
+      final loaded = await state.playlistCollectionsFor(_source.gateway!);
+      if (!mounted || version != _loadVersion) return;
+      setState(() {
+        _collections = loaded;
+        _loading = false;
+      });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || version != _loadVersion) return;
       setState(() {
         _loadFailed = true;
-        _error = '歌单加载失败，请重试'; // i18n:key
+        _loading = false;
       });
-    } finally {
-      if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<void> _addTo(Playlist playlist) async {
+  Future<void> _addTo(Playlist playlist, {_PlaylistSource? source}) async {
     final Track? track = widget.track;
-    if (_busy || track == null || !_routeActive) return;
+    if (_busy || track == null || _step != _PlaylistStep.pick || !_routeActive) {
+      return;
+    }
+    if (source != null && source != _currentSource) {
+      _libraryChanged();
+      return;
+    }
     setState(() {
       _busy = true;
       _busyPlaylistId = playlist.id;
       _error = null;
     });
     try {
-      await state.addSongToCloudPlaylist(playlist.id, track.id);
+      await state.addTrackToPlaylist(playlist.id, track);
       _closeDialog('已添加到「${playlist.name}」'); // i18n:key
     } catch (_) {
       if (!mounted) return;
@@ -185,7 +262,7 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
   }
 
   Future<void> _createAndAdd() async {
-    if (_busy || !_routeActive) return;
+    if (_busy || _step != _PlaylistStep.create || !_routeActive) return;
     final String name = _name.text.trim();
     if (name.isEmpty) {
       setState(() => _error = '请输入歌单名称'); // i18n:key
@@ -195,38 +272,55 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
       setState(() => _error = '歌单名称不能超过 40 个字符'); // i18n:key
       return;
     }
+    final single = _type == PlaylistCreationMode.singlePlatform;
+    final source = _currentSource;
+    if (single &&
+        _createdPlaylist == null &&
+        (source != _source || !_supports(MusicCapability.editPlaylists))) {
+      _libraryChanged();
+      setState(_chooseType);
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final String connection = state.activeConnectionKey;
-      final int account = state.user.userId;
       Playlist? created = _createdPlaylist;
       if (created == null) {
-        created = await state.createCloudPlaylist(name, privacy: _private);
+        created = single
+            ? await state.createPlaylistOn(
+                source.gateway!,
+                name,
+                privacy: _private,
+              )
+            : await state.createCrossPlatformPlaylist(name);
         if (created == null) throw StateError('playlist not created');
-        // Closing the dialog cancels the remaining UI flow, even though the
-        // remote create request itself cannot be undone.
         if (!_routeActive) return;
         _createdPlaylist = created;
-        _createdConnection = connection;
-        _createdAccount = account;
+        _createdSource = single ? source : null;
       }
-      if (!state.signedIn ||
-          state.activeConnectionKey != _createdConnection ||
-          state.user.userId != _createdAccount) {
+      if (_createdSource != null && _createdSource != _currentSource) {
         throw StateError('playlist account changed');
       }
       final Track? track = widget.track;
       if (track != null) {
-        await state.addSongToCloudPlaylist(created.id, track.id);
+        await state.addTrackToPlaylist(created.id, track);
+        if (!_routeActive) return;
+      }
+      if (_remember) {
+        try {
+          await state.setPlaylistCreationMode(_type);
+        } catch (_) {
+          _closeDialog('歌单已保存，但未能记住类型选择。'); // i18n:key
+          return;
+        }
       }
       _closeDialog(
         track == null ? created : '已创建并添加到「${created.name}」', // i18n:key
       );
     } catch (_) {
-      if (!mounted) return;
+      if (!_routeActive) return;
       setState(() {
         _busy = false;
         _error = _createdPlaylist == null
@@ -237,38 +331,84 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (!state.signedIn) return _guest(context);
-    if (widget.track == null) return _createView(context);
-    return _creating ? _createView(context) : _pickView(context);
-  }
+  Widget build(BuildContext context) => switch (_step) {
+    _PlaylistStep.pick => _pickView(context),
+    _PlaylistStep.chooseType => _typeView(),
+    _PlaylistStep.create => _createView(context),
+  };
 
-  Widget _guest(BuildContext context) => AlertDialog(
-    title: const TrText('添加到歌单'),
-    content: Text(
-      context.tr('登录后可以把歌曲添加到云端歌单。'),
-      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: AppleSemanticColors.of(context).secondaryLabel,
+  Widget _typeView() {
+    final canCreateSingle = _supports(MusicCapability.editPlaylists);
+    return AlertDialog(
+      title: const TrText('选择歌单类型'),
+      content: SizedBox(
+        width: 400,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              RadioGroup<PlaylistCreationMode>(
+                groupValue: _type,
+                onChanged: (value) {
+                  if (value != null) setState(() => _type = value);
+                },
+                child: Column(
+                  children: [
+                    RadioListTile<PlaylistCreationMode>(
+                      contentPadding: EdgeInsets.zero,
+                      value: PlaylistCreationMode.singlePlatform,
+                      enabled: canCreateSingle,
+                      title: const TrText('单平台歌单'),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const TrText('同步到平台账号，只能添加该平台的歌曲。'),
+                          if (!canCreateSingle)
+                            const TrText('创建单平台歌单需要已登录且支持歌单编辑的平台。'),
+                        ],
+                      ),
+                    ),
+                    const RadioListTile<PlaylistCreationMode>(
+                      contentPadding: EdgeInsets.zero,
+                      value: PlaylistCreationMode.crossPlatform,
+                      title: TrText('跨平台歌单'),
+                      subtitle: TrText('保存在本机，可添加不同平台的歌曲和本地音乐。'),
+                    ),
+                  ],
+                ),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const TrText('记住我的选择'),
+                value: _remember,
+                onChanged: (value) => setState(() => _remember = value ?? false),
+              ),
+            ],
+          ),
+        ),
       ),
-    ),
-    actions: <Widget>[
-      SpringTextButton(onPressed: _closeDialog, child: const TrText('取消')),
-      SpringFilledButton(
-        onPressed: () {
-          _closeDialog();
-          unawaited(showAppLoginDialog(context, state));
-        },
-        child: const TrText('登录'),
-      ),
-    ],
-  );
+      actions: [
+        SpringTextButton(onPressed: _cancelCreation, child: const TrText('取消')),
+        SpringFilledButton(
+          onPressed: () => setState(() => _step = _PlaylistStep.create),
+          child: const TrText('下一步'),
+        ),
+      ],
+    );
+  }
 
   Widget _pickView(BuildContext context) {
     final AppleSemanticColors apple = AppleSemanticColors.of(context);
+    final source = _source;
+    final crossPlatform = state.crossPlatformPlaylists;
     final List<Playlist> targets = <Playlist>[
-      if (state.collections.liked != null) state.collections.liked!,
-      ...state.collections.created,
+      ...crossPlatform,
+      if (_supports(MusicCapability.favorites) && _collections.liked != null)
+        _collections.liked!,
+      if (_supports(MusicCapability.editPlaylists)) ..._collections.created,
     ];
+    final error = _error ?? (_loadFailed ? '歌单加载失败，请重试' : null); // i18n:key
     return AlertDialog(
       title: const TrText('添加到歌单'),
       contentPadding: const EdgeInsets.fromLTRB(0, 8, 0, 0),
@@ -278,14 +418,7 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            _CreateTile(
-              onTap: _busy
-                  ? null
-                  : () => setState(() {
-                      _creating = true;
-                      _error = null;
-                    }),
-            ),
+            _CreateTile(onTap: _busy ? null : () => setState(_startCreating)),
             if (_loading)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
@@ -295,8 +428,8 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
                     child: CircularProgressIndicator(strokeWidth: 2),
                   ),
                 ),
-              )
-            else if (targets.isEmpty && !_loadFailed)
+              ),
+            if (targets.isEmpty && !_loading && !_loadFailed)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
                 child: Text(
@@ -305,8 +438,8 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
                     context,
                   ).textTheme.bodySmall?.copyWith(color: apple.secondaryLabel),
                 ),
-              )
-            else
+              ),
+            if (targets.isNotEmpty)
               Flexible(
                 child: ListView.builder(
                   shrinkWrap: true,
@@ -314,20 +447,24 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
                   itemCount: targets.length,
                   itemBuilder: (BuildContext context, int index) {
                     final Playlist playlist = targets[index];
+                    final cross = index < crossPlatform.length;
                     return _PlaylistTile(
                       playlist: playlist,
+                      crossPlatform: cross,
                       busy: _busyPlaylistId == playlist.id,
                       enabled: !_busy,
-                      onTap: () => unawaited(_addTo(playlist)),
+                      onTap: () => unawaited(
+                        _addTo(playlist, source: cross ? null : source),
+                      ),
                     );
                   },
                 ),
               ),
-            if (_error != null)
+            if (error != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
                 child: Text(
-                  context.tr(_error!),
+                  context.tr(error),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.error,
                   ),
@@ -349,8 +486,9 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
 
   Widget _createView(BuildContext context) {
     final AppleSemanticColors apple = AppleSemanticColors.of(context);
+    final single = _type == PlaylistCreationMode.singlePlatform;
     return AlertDialog(
-      title: const TrText('创建歌单'),
+      title: single ? const TrText('创建单平台歌单') : const TrText('创建跨平台歌单'),
       content: SizedBox(
         width: 380,
         child: SingleChildScrollView(
@@ -373,33 +511,34 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
                   ).textTheme.bodySmall?.copyWith(color: apple.tertiaryLabel),
                 ),
               ),
-              const SizedBox(height: 8),
-              Text(
-                context.tr('谁可以看到这个歌单'),
-                style: Theme.of(
-                  context,
-                ).textTheme.labelMedium?.copyWith(color: apple.secondaryLabel),
-              ),
-              const SizedBox(height: 8),
-              SegmentedButton<bool>(
-                segments: <ButtonSegment<bool>>[
-                  ButtonSegment<bool>(
-                    value: false,
-                    label: Text(context.tr('公开·所有人可见')),
-                    icon: const Icon(Icons.public_rounded, size: 17),
+              if (single) ...[
+                const SizedBox(height: 8),
+                Text(
+                  context.tr('谁可以看到这个歌单'),
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: apple.secondaryLabel,
                   ),
-                  ButtonSegment<bool>(
-                    value: true,
-                    label: Text(context.tr('仅自己可见')),
-                    icon: const Icon(Icons.lock_outline_rounded, size: 17),
-                  ),
-                ],
-                selected: <bool>{_private},
-                onSelectionChanged: _busy || _createdPlaylist != null
-                    ? null
-                    : (Set<bool> value) =>
-                          setState(() => _private = value.first),
-              ),
+                ),
+                const SizedBox(height: 8),
+                SegmentedButton<bool>(
+                  segments: <ButtonSegment<bool>>[
+                    ButtonSegment<bool>(
+                      value: false,
+                      label: Text(context.tr('公开·所有人可见')),
+                      icon: const Icon(Icons.public_rounded, size: 17),
+                    ),
+                    ButtonSegment<bool>(
+                      value: true,
+                      label: Text(context.tr('仅自己可见')),
+                      icon: const Icon(Icons.lock_outline_rounded, size: 17),
+                    ),
+                  ],
+                  selected: <bool>{_private},
+                  onSelectionChanged: _busy || _createdPlaylist != null
+                      ? null
+                      : (value) => setState(() => _private = value.first),
+                ),
+              ],
               if (_error != null) ...<Widget>[
                 const SizedBox(height: 12),
                 Text(
@@ -408,26 +547,18 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog>
                     color: Theme.of(context).colorScheme.error,
                   ),
                 ),
+                if (single && _createdPlaylist == null)
+                  SpringTextButton(
+                    onPressed: () => setState(_chooseType),
+                    child: const TrText('选择歌单类型'),
+                  ),
               ],
             ],
           ),
         ),
       ),
       actions: <Widget>[
-        SpringTextButton(
-          onPressed: () {
-            if (_busy || widget.track == null) {
-              _closeDialog();
-            } else {
-              setState(() {
-                _creating = false;
-                _error = null;
-                _createdPlaylist = null;
-              });
-            }
-          },
-          child: const TrText('取消'),
-        ),
+        SpringTextButton(onPressed: _cancelCreation, child: const TrText('取消')),
         SpringFilledButton(
           onPressed: _busy ? null : () => unawaited(_createAndAdd()),
           child: _busy
@@ -461,12 +592,6 @@ class _CreateTile extends StatelessWidget {
         child: Icon(Icons.add_rounded, color: apple.label),
       ),
       title: const TrText('新建歌单'),
-      subtitle: Text(
-        context.tr('上传到云端，多设备同步'),
-        style: Theme.of(
-          context,
-        ).textTheme.bodySmall?.copyWith(color: apple.secondaryLabel),
-      ),
     );
   }
 }
@@ -474,12 +599,14 @@ class _CreateTile extends StatelessWidget {
 class _PlaylistTile extends StatelessWidget {
   const _PlaylistTile({
     required this.playlist,
+    required this.crossPlatform,
     required this.busy,
     required this.enabled,
     required this.onTap,
   });
 
   final Playlist playlist;
+  final bool crossPlatform;
   final bool busy;
   final bool enabled;
   final VoidCallback onTap;
@@ -497,11 +624,17 @@ class _PlaylistTile extends StatelessWidget {
         ),
       ),
       title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        context.tr('${playlist.trackCount} 首'),
-        style: Theme.of(
-          context,
-        ).textTheme.bodySmall?.copyWith(color: apple.secondaryLabel),
+      subtitle: DefaultTextStyle(
+        style: Theme.of(context).textTheme.bodySmall!.copyWith(
+          color: apple.secondaryLabel,
+        ),
+        child: Wrap(
+          spacing: 8,
+          children: [
+            crossPlatform ? const TrText('跨平台歌单') : const TrText('单平台歌单'),
+            Text(context.tr('${playlist.trackCount} 首')),
+          ],
+        ),
       ),
       trailing: busy
           ? const SizedBox.square(

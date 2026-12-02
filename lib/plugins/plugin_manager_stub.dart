@@ -4,6 +4,7 @@ import '../state/build_safe_notifier.dart';
 import 'package:flutter/foundation.dart';
 
 import 'plugin_manifest.dart';
+import 'plugin_page_navigation.dart';
 import 'plugin_data_access.dart';
 import '../gateway/music_gateway.dart';
 import '../utils/system_http.dart';
@@ -11,6 +12,7 @@ import '../theme/lazer_theme.dart';
 import '../state/ui_preferences.dart';
 import '../ui/layout_system.dart';
 import 'lua_plugin_runtime.dart';
+import 'plugin_runtime.dart';
 import 'plugin_extensions.dart';
 
 class InstalledPlugin {
@@ -33,7 +35,7 @@ class InstalledPlugin {
   final List<LuaPluginSetting> settings = <LuaPluginSetting>[];
   final List<LuaPlayerMenuItem> playerMenuItems = <LuaPlayerMenuItem>[];
   final List<LuaPluginPage> pages = <LuaPluginPage>[];
-  LuaPluginRuntime? runtime;
+  PluginRuntime? runtime;
   // 桩实现没有 Lua 运行时，网关永远为空；类型用基类，跟 io/web 侧的\LuaMusicGateway\n  // 兼容（它是 MusicGateway 的子类）。
   final List<MusicGateway> gateways = <MusicGateway>[];
   MusicGateway? get gateway => null;
@@ -51,7 +53,10 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   void setLuaVmInstructionLimit(int value) {
     luaVmInstructionLimit = normalizeLuaVmInstructionLimit(value);
     for (final plugin in _plugins) {
-      plugin.runtime?.setInstructionLimit(luaVmInstructionLimit);
+      final runtime = plugin.runtime;
+      if (runtime is LuaPluginRuntime) {
+        runtime.setInstructionLimit(luaVmInstructionLimit);
+      }
     }
   }
 
@@ -64,6 +69,7 @@ class PluginManager extends ChangeNotifier with BuildSafeNotifier {
   LazerLayoutDefinition? get activeLayout => null;
   int get skinRevision => 0;
   bool busy = false;
+  PluginPageNavigation? pageNavigation;
   Future<Object?> Function(Map<String, dynamic> spec)? onPlayerControl;
 
   /// Applies a plugin's `appearance` palette request; the platform stub has no

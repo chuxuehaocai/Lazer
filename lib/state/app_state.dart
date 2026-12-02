@@ -8,7 +8,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Color, ThemeMode;
-import 'package:flutter/widgets.dart' show WidgetsBinding;
+import 'package:flutter/widgets.dart'
+    show ImageConfiguration, ImageStreamListener, WidgetsBinding;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../audio/audio_engine.dart';
@@ -33,8 +34,10 @@ import '../local/local_library.dart';
 import '../network/network_sources_controller.dart';
 import '../platform/system_widgets.dart';
 import '../scrolling/scroll_motion.dart';
+import '../storage/cross_platform_playlist_store.dart';
 import '../storage/desktop_preferences.dart';
 import '../l10n/app_language.dart';
+import '../l10n/app_localizations.dart';
 import '../data/models.dart';
 import '../data/track_transition.dart';
 import '../gateway/gateway.dart';
@@ -46,6 +49,7 @@ import '../updates/update_checker.dart';
 import '../updates/update_flow.dart';
 import '../utils/background_image.dart';
 import '../ui/background.dart' show albumSeedForCover;
+import '../ui/custom_image_backdrop.dart' show backgroundImageProvider;
 import 'build_safe_notifier.dart';
 import 'listen_together.dart';
 import 'media_shortcuts.dart';
@@ -54,6 +58,8 @@ import 'shuffle_order.dart';
 import 'station_session.dart';
 import 'hifi_settings.dart';
 import 'ui_preferences.dart';
+import 'startup_skin_install_web.dart'
+    if (dart.library.io) 'startup_skin_install_io.dart';
 import 'scheduled_pause.dart';
 import 'sleep_timer.dart';
 import '../theme/font_preferences.dart';
@@ -64,7 +70,7 @@ import '../ui/layout_system.dart';
 import '../plugins/plugin_colors.dart';
 import '../plugins/plugin_native_api.dart';
 import '../plugins/plugin_native_audio_snapshot.dart';
-import '../plugins/plugin_manifest.dart' show PluginException;
+import '../plugins/plugin_manifest.dart' show PluginException, PluginManifest;
 import '../plugins/plugin_manager.dart';
 import '../plugins/plugin_market.dart';
 import '../platform/android_system_ui.dart';
@@ -72,6 +78,7 @@ import '../platform/android_system_ui.dart';
 export '../diagnostics/playback_error.dart'
     show PlaybackFailureEvent, PlaybackRetryKind;
 
+part 'startup_appearance.dart';
 part 'music_platform_state.dart';
 part 'plugin_frontend_state.dart';
 part 'app_state_station.dart';
@@ -286,11 +293,16 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
        _systemWidgets = systemWidgets ?? SystemWidgetsBridge(),
        _shuffleOrder = ShuffleOrder(random: shuffleRandom) {
     addListener(_updateSystemWidget);
+    this.localLibrary.addListener(_onPlaybackSourcesChanged);
+    this.networkSources.addListener(_onPlaybackSourcesChanged);
     _tickNotifier.addListener(_broadcastPluginPlayerState);
     this.pluginManager.onPlayerControl = _handlePluginPlayerControl;
     this.pluginManager.onColors = _handlePluginColors;
     this.pluginManager.beforeChange = _musicPlatforms.beforePluginChange;
-    this.pluginManager.afterChange = _musicPlatforms.synchronizePlugins;
+    this.pluginManager.afterChange = () async {
+      await _syncSelectedSkin();
+      await _musicPlatforms.synchronizePlugins();
+    };
     this.pluginManager.addListener(_onPluginManagerChanged);
     _trackTransition = TrackTransition.fromAutoMix(autoMixEnabled);
     MotionTiming.speed = animationSpeed;
@@ -362,27 +374,67 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   /// 选中的 id 找不到（插件被禁用/卸载）时回落到 Mio，而不是随手拿别的插件顶上。
   String activeThemeId = LazerThemeTokens.mio.id;
 
+  _StartupSkin? _selectedSkinSnapshot;
+  bool _showStartupSkin = false;
+  bool _startupSkinUnresolved = false;
+
+  /// An older install or updated plugin has a selection but no usable tokens.
+  bool get startupSkinNeedsRuntime =>
+      _startupSkinUnresolved && activeTheme.id != activeThemeId;
+
+  late final _skinWriter = CoalescingWriter(_writeSelectedSkin);
+
+  InstalledPlugin? get _selectedThemePlugin {
+    if (LazerThemeTokens.builtinThemes.any(
+      (theme) => theme.id == activeThemeId,
+    )) {
+      return null;
+    }
+    for (final plugin in pluginManager.plugins) {
+      if (plugin.enabled && plugin.theme?.id == activeThemeId) return plugin;
+    }
+    return null;
+  }
+
+  _StartupSkin? get _pendingSkin =>
+      _showStartupSkin && _selectedSkinSnapshot?.theme.id == activeThemeId
+      ? _selectedSkinSnapshot
+      : null;
+
   /// 设置里那份可选皮肤清单：内置主题在前，后面接已启用插件提供的主题。
-  List<LazerThemeTokens> get themeChoices => <LazerThemeTokens>[
-    ...LazerThemeTokens.builtinThemes,
-    for (final plugin in pluginManager.plugins)
-      if (plugin.enabled && plugin.theme != null) plugin.theme!,
-  ];
+  List<LazerThemeTokens> get themeChoices {
+    final themes = <LazerThemeTokens>[
+      ...LazerThemeTokens.builtinThemes,
+      for (final plugin in pluginManager.plugins)
+        if (plugin.enabled && plugin.theme != null) plugin.theme!,
+    ];
+    final pending = _pendingSkin;
+    if (pending != null && !themes.any((theme) => theme.id == activeThemeId)) {
+      themes.add(pending.theme);
+    }
+    return themes;
+  }
 
   /// 当前生效的皮肤令牌；永远不会是 null（兜底 Mio）。
   LazerThemeTokens get activeTheme {
-    for (final theme in themeChoices) {
+    for (final theme in LazerThemeTokens.builtinThemes) {
       if (theme.id == activeThemeId) return theme;
     }
-    return LazerThemeTokens.mio;
+    return _selectedThemePlugin?.theme ??
+        _pendingSkin?.theme ??
+        LazerThemeTokens.mio;
   }
 
   Future<void> setActiveTheme(String id) async {
     if (activeThemeId == id) return;
     activeThemeId = id;
+    _showStartupSkin = false;
+    _startupSkinUnresolved = false;
+    final cacheWrite = _syncSelectedSkin();
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('lazer_theme_skin', id);
+    if (activeThemeId == id) await prefs.setString('lazer_theme_skin', id);
+    await cacheWrite;
   }
 
   /// The active declarative UI overlay: the skin the listener picked.
@@ -393,23 +445,36 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   /// Layout follows the listener's selected Lua skin. An unrelated enabled
   /// plugin must not replace the current page geometry.
   LazerLayoutDefinition? get pluginLayout {
-    if (activeThemeId.startsWith('builtin.')) return null;
-    for (final plugin in pluginManager.plugins) {
-      if (!plugin.enabled || plugin.runtime == null) continue;
-      if (plugin.theme?.id == activeThemeId) return plugin.layout;
-    }
-    return null;
+    final plugin = _selectedThemePlugin;
+    if (plugin != null) return plugin.runtime == null ? null : plugin.layout;
+    return _pendingSkin?.layout;
   }
 
-  /// Stable content revision for the selected skin only. Plugin lifecycle
-  /// notifications for an unselected skin must not rebuild the root theme.
-  int get pluginSkinRevision => Object.hash(
-    pluginTheme?.toJson().toString(),
-    pluginLayout?.toJson().toString(),
-  );
+  LazerThemeTokens? _revisionTheme;
+  LazerLayoutDefinition? _revisionLayout;
+  int _skinRevision = 0;
+
+  /// Stable content revision for the selected skin only. Most app notifications
+  /// reuse the same immutable token objects, including every playback tick.
+  int get pluginSkinRevision {
+    final theme = activeTheme;
+    final layout = pluginLayout;
+    if (!identical(theme, _revisionTheme) ||
+        !identical(layout, _revisionLayout)) {
+      _revisionTheme = theme;
+      _revisionLayout = layout;
+      _skinRevision = Object.hash(
+        theme.toJson().toString(),
+        layout?.toJson().toString(),
+      );
+    }
+    return _skinRevision;
+  }
 
   void _onPluginManagerChanged() {
-    if (!_presentationDisposed) notifyListeners();
+    if (_presentationDisposed) return;
+    unawaited(_syncSelectedSkin());
+    notifyListeners();
   }
 
   static const scheduledPauseKey = 'lazer_scheduled_pause';
@@ -1141,10 +1206,11 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
   Future<void> setThemeMode(ThemeMode value) async {
     themeMode = value;
     notifyListeners();
-    await (await SharedPreferences.getInstance()).setString(
+    final saved = await (await SharedPreferences.getInstance()).setString(
       'lazer_theme_mode',
       value.name,
     );
+    if (!saved) throw StateError('The theme mode could not be saved.');
   }
 
   AppLanguage language = AppLanguage.system;
@@ -1233,6 +1299,19 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       'lazer_tablet_rail_position',
       value.name,
     );
+  }
+
+  static const _playlistCreationModeKey = 'lazer_playlist_creation_mode';
+  PlaylistCreationMode playlistCreationMode = PlaylistCreationMode.ask;
+
+  Future<void> setPlaylistCreationMode(PlaylistCreationMode value) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(_playlistCreationModeKey, value.name)) {
+      throw StateError('Could not save playlist creation preference.');
+    }
+    if (_presentationDisposed) return;
+    playlistCreationMode = value;
+    notifyListeners();
   }
 
   /// How many playlist cards the library draws per row. `0` follows the
@@ -2765,6 +2844,295 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     if (pending != null) await pending;
   }
 
+  Future<void>? _startupAppearance;
+
+  /// Prepares the appearance consumed by the very first widget tree. [bootstrap]
+  /// joins this same operation for callers that open the state directly.
+  Future<void> restoreStartupAppearance(SharedPreferences prefs) =>
+      _startupAppearance ??= _restoreStartupAppearance(prefs);
+
+  Future<void> _restoreStartupAppearance(SharedPreferences store) async {
+    final prefs = _AppearancePreferences(store);
+    final storedMode = prefs.getString('lazer_theme_mode');
+    themeMode = ThemeMode.values.firstWhere(
+      (mode) => mode.name == storedMode,
+      orElse: () => ThemeMode.system,
+    );
+    androidStatusBarHidden =
+        prefs.getBool(androidImmersiveStatusBarPreferenceKey) ?? deviceIsTablet;
+    unawaited(applyAndroidStatusBarHidden(androidStatusBarHidden));
+    // 皮肤：新键优先；老版本写的是 lazer_builtin_theme（那时只有内置主题）。
+    final String? storedSkin = prefs.getString('lazer_theme_skin');
+    final String? legacySkin = prefs.getString('lazer_builtin_theme');
+    final String? picked = (storedSkin != null && storedSkin.isNotEmpty)
+        ? storedSkin
+        : (legacySkin != null && legacySkin.isNotEmpty ? legacySkin : null);
+    activeThemeId = picked ?? LazerThemeTokens.mio.id;
+    language = AppLanguage.parse(prefs.getString('lazer_language'));
+    backgroundMode = AppBackgroundModeLabels.parse(
+      prefs.getString('lazer_legacy_background') ??
+          (deviceIsWatch ? AppBackgroundMode.nowPlayingStatic.name : null),
+    );
+    playerBackground = AppBackgroundModeLabels.parse(
+      prefs.getString('lazer_player_background') ??
+          (deviceIsWatch
+              ? AppBackgroundMode.nowPlayingStatic.name
+              : AppBackgroundMode.nowPlayingDynamic.name),
+    );
+    final browseFps = prefs.getDouble('lazer_browse_background_fps') ?? 0;
+    browseBackgroundFps = browseFps.isFinite
+        ? (browseFps == 0 ? 0 : browseFps.clamp(10, 1000))
+        : 0;
+    final playerFps = prefs.getDouble('lazer_player_background_fps') ?? 0;
+    playerBackgroundFps = playerFps.isFinite
+        ? (playerFps == 0 ? 0 : playerFps.clamp(10, 1000))
+        : 0;
+    final browseColor = prefs.getInt('lazer_browse_background_color');
+    browseBackgroundColor = browseColor == null ? null : Color(browseColor);
+    final playerColor = prefs.getInt('lazer_player_background_color');
+    playerBackgroundColor = playerColor == null ? null : Color(playerColor);
+    backgroundImageAlignmentX =
+        (prefs.getDouble('lazer_background_image_alignment_x') ?? 0).clamp(
+          kBackgroundImageAlignmentMin,
+          kBackgroundImageAlignmentMax,
+        );
+    backgroundImageAlignmentY =
+        (prefs.getDouble('lazer_background_image_alignment_y') ?? 0).clamp(
+          kBackgroundImageAlignmentMin,
+          kBackgroundImageAlignmentMax,
+        );
+    backgroundImageScale =
+        (prefs.getDouble('lazer_background_image_scale') ?? 1).clamp(
+          kBackgroundImageScaleMin,
+          kBackgroundImageScaleMax,
+        );
+    backgroundBlur = (prefs.getDouble('lazer_background_blur') ?? 0).clamp(
+      kBackgroundBlurMin,
+      kBackgroundBlurMax,
+    );
+    backgroundBlurEnabled =
+        prefs.getBool('lazer_background_blur_enabled') ?? false;
+    cornerFollowsTheme = prefs.getBool('lazer_corner_follows_theme') ?? true;
+    // 老版本把「圆角强度」存成 0–2 的系数（`lazer_corner_strength`）；
+    // 现在单位是 px，读到时按 16 px = 1 换算一次，之后就只写 `lazer_corner_px`。
+    final double? storedPx = prefs.getDouble('lazer_corner_px');
+    final double? legacyScale = prefs.getDouble('lazer_corner_strength');
+    cornerPx =
+        (storedPx ??
+                (legacyScale == null ? null : legacyScale * kCornerPxDefault) ??
+                kCornerPxDefault)
+            .clamp(kCornerPxMin, kCornerPxMax);
+    capsuleCornerSource = CornerSourceLabels.parse(
+      prefs.getString('lazer_capsule_corner_source'),
+    );
+    capsuleCornerPx =
+        (prefs.getDouble('lazer_capsule_corner_px') ??
+                AppleShape.capsulePxDefault)
+            .clamp(0.0, AppleShape.capsulePxMax);
+    navBarCornerSource = CornerSourceLabels.parse(
+      prefs.getString('lazer_nav_bar_corner_source'),
+    );
+    navBarCornerPx =
+        (prefs.getDouble('lazer_nav_bar_corner_px') ??
+                AppleShape.navBarPxDefault)
+            .clamp(0.0, AppleShape.navBarPxMax);
+    backgroundDarkEdgeEnabled =
+        prefs.getBool('lazer_background_dark_edge') ?? true;
+    playerBackgroundImageAlignmentX =
+        (prefs.getDouble('lazer_player_background_image_alignment_x') ?? 0)
+            .clamp(kBackgroundImageAlignmentMin, kBackgroundImageAlignmentMax);
+    playerBackgroundImageAlignmentY =
+        (prefs.getDouble('lazer_player_background_image_alignment_y') ?? 0)
+            .clamp(kBackgroundImageAlignmentMin, kBackgroundImageAlignmentMax);
+    playerBackgroundImageScale =
+        (prefs.getDouble('lazer_player_background_image_scale') ?? 1).clamp(
+          kBackgroundImageScaleMin,
+          kBackgroundImageScaleMax,
+        );
+    playerBackgroundBlur =
+        (prefs.getDouble('lazer_player_background_blur') ?? 0).clamp(
+          kBackgroundBlurMin,
+          kBackgroundBlurMax,
+        );
+    playerBackgroundBlurEnabled =
+        prefs.getBool('lazer_player_background_blur_enabled') ?? false;
+    uiAlpha = (prefs.getDouble('lazer_content_opacity') ?? 1).clamp(0.4, 1.0);
+    // The material mode paints no backdrop of its own: DWM composites the
+    // material into the window and a veil on top of it is what made the
+    // surface look like a grey sheet. So the veil starts at zero there, and a
+    // listener who wants the window tinted towards the theme can still move
+    // the slider.
+    //
+    // Old builds stored this preference backwards: the number was the
+    // *material's* share, so the 1.0 on disk meant "no veil at all". Because
+    // the direction is now the same one every other background mode uses, the
+    // stored value is mapped once and written back.
+    final double? storedBrowseOpacity = prefs.getDouble(
+      'lazer_background_opacity',
+    );
+    final double? storedPlayerOpacity = prefs.getDouble(
+      'lazer_player_background_opacity',
+    );
+    final bool invertedOpacity =
+        prefs.getBool('lazer_background_opacity_direction') != false;
+    double readOpacity(double? stored, AppBackgroundMode mode) {
+      final bool material = mode == AppBackgroundMode.windowsMica;
+      if (stored == null) return material ? 0 : 1;
+      final double veil = invertedOpacity ? 1 - stored : stored;
+      return veil.clamp(0.0, 1.0);
+    }
+
+    backgroundOpacity = readOpacity(storedBrowseOpacity, backgroundMode);
+    playerBackgroundOpacity = readOpacity(
+      storedPlayerOpacity,
+      playerBackground,
+    );
+    backgroundOpacityChosen = storedBrowseOpacity != null;
+    playerBackgroundOpacityChosen = storedPlayerOpacity != null;
+    titleBarStyle = DesktopTitleBarStyleLabels.parse(
+      prefs.getString('lazer_title_bar_style'),
+    );
+    headerOpacity =
+        (prefs.getDouble('lazer_header_opacity') ?? kHeaderOpacityDefault)
+            .clamp(kHeaderOpacityMin, kHeaderOpacityMax);
+    headerBlur = (prefs.getDouble('lazer_header_blur') ?? kHeaderBlurDefault)
+        .clamp(kHeaderBlurMin, kHeaderBlurMax);
+    bottomBarBlurEnabled =
+        prefs.getBool('lazer_bottom_bar_blur_enabled') ?? true;
+    bottomBarBlur =
+        (prefs.getDouble('lazer_bottom_bar_blur') ?? kBottomBarBlurDefault)
+            .clamp(kBottomBarBlurMin, kBottomBarBlurMax);
+    windowChromeBlurEnabled =
+        prefs.getBool('lazer_window_chrome_blur_enabled') ?? true;
+    windowChromeBlur =
+        (prefs.getDouble('lazer_window_chrome_blur') ??
+                kWindowChromeBlurDefault)
+            .clamp(kWindowChromeBlurMin, kWindowChromeBlurMax);
+    windowChromeOpacity =
+        (prefs.getDouble('lazer_window_chrome_opacity') ??
+                kWindowChromeOpacityDefault)
+            .clamp(kWindowChromeOpacityMin, kWindowChromeOpacityMax);
+    final int? chromeColor = prefs.getInt('lazer_window_chrome_color');
+    windowChromeColor = chromeColor == null ? null : Color(chromeColor);
+    dynamicBackgroundQuality = normalizeDynamicBackgroundQuality(
+      prefs.getDouble('lazer_dynamic_background_quality') ??
+          kDynamicBackgroundQualityDefault,
+    );
+    playerBackgroundQuality = normalizeDynamicBackgroundQuality(
+      prefs.getDouble('lazer_player_background_quality') ??
+          kDynamicBackgroundQualityDefault,
+    );
+    uiMode = AppUiModeLabels.parse(prefs.getString('lazer_ui_mode'));
+    layoutStyle = AppLayoutStyleLabels.parse(
+      prefs.getString('lazer_layout_style'),
+    );
+    tabletRailPosition = AppTabletRailPositionLabels.parse(
+      prefs.getString('lazer_tablet_rail_position'),
+    );
+    // Older installs only had the two independent selectors. Preserve the
+    // effective choice until the listener picks the new unified setting.
+    if (prefs.getString('lazer_layout_style') == null) {
+      layoutStyle = switch (uiMode) {
+        AppUiMode.mobile => AppLayoutStyle.phone,
+        AppUiMode.desktop => AppLayoutStyle.desktop,
+        AppUiMode.auto => AppLayoutStyle.auto,
+      };
+    }
+    playlistColumns = (prefs.getInt('lazer_playlist_columns') ?? 0).clamp(
+      0,
+      kPlaylistColumnsMax,
+    );
+    final storedPlaylistMode = prefs.getString(_playlistCreationModeKey);
+    playlistCreationMode =
+        PlaylistCreationMode.values.asNameMap()[storedPlaylistMode] ??
+        PlaylistCreationMode.ask;
+    playlistOrder = List<String>.unmodifiable(<String>[
+      for (final String id
+          in (prefs.getString('lazer_playlist_order') ?? '').split('\n'))
+        if (id.isNotEmpty) id,
+    ]);
+    final String? storedSurface = prefs.getString('lazer_surface');
+    surface = AppSurfaceLabels.parse(storedSurface);
+    if (deviceIsTelevision && storedSurface == null) {
+      // A television boots straight into 大屏幕模式: its panel, its remote and
+      // its viewing distance are the ones that mode is designed for. An
+      // explicit choice (including 自动选择) is never overwritten.
+      surface = AppSurface.tv;
+    }
+    dpiScale = normalizeDpiScale(
+      prefs.getDouble('lazer_dpi_scale') ?? kDpiScaleDefault,
+    );
+    animationSpeed = MotionTiming.normalize(
+      prefs.getDouble(animationSpeedKey) ?? MotionTiming.defaultSpeed,
+    );
+    MotionTiming.speed = animationSpeed;
+    autoDpiScale = prefs.getBool('lazer_auto_dpi_scale') ?? true;
+    lyricControlsSeconds =
+        (prefs.getDouble('lazer_lyric_controls_seconds') ?? 1.5).clamp(1, 10);
+    lyricBlurEnabled = prefs.getBool('lazer_lyric_blur') ?? true;
+    lyricBlurIntensity =
+        (prefs.getDouble(lyricBlurIntensityKey) ?? defaultLyricBlurIntensity)
+            .clamp(0.0, 1.0);
+    showFrameStats = prefs.getBool('lazer_show_frame_stats') ?? showFrameStats;
+    lyricFontSize = (prefs.getDouble('lazer_lyric_font_size') ?? 22).clamp(
+      14,
+      40,
+    );
+    lyricFontWeight = normalizeLyricWeight(
+      prefs.getInt('lazer_lyric_font_weight') ?? 600,
+    );
+    lyricFontWeightCustomized =
+        prefs.getBool('lazer_lyric_font_weight_custom') ?? false;
+    fontPreferences = FontPreferences.decode(
+      prefs.getString('lazer_font_preferences'),
+    );
+    showLyricRomanization = prefs.getBool(lyricRomanizationKey) ?? true;
+    floatingLyricsEnabled = prefs.getBool(floatingLyricsKey) ?? false;
+    floatingLyricsLocked =
+        prefs.getBool('lazer_floating_lyrics_locked') ?? false;
+    floatingLyricsPositionX = prefs.getDouble('${floatingLyricsPositionKey}_x');
+    floatingLyricsPositionY = prefs.getDouble('${floatingLyricsPositionKey}_y');
+    desktopLyricsEnabled =
+        desktopLyricsSupported && (prefs.getBool(desktopLyricsKey) ?? false);
+    if (desktopLyricsEnabled) floatingLyricsEnabled = false;
+    lyricsOverlayLines =
+        (prefs.getInt(lyricsOverlayLinesKey) ?? kLyricsOverlayDefaultLines)
+            .clamp(kLyricsOverlayMinLines, kLyricsOverlayMaxLines);
+    lyricLineSpacing =
+        (prefs.getDouble(lyricLineSpacingKey) ?? kLyricsLineSpacingDefault)
+            .clamp(kLyricsLineSpacingMin, kLyricsLineSpacingMax);
+    paletteMode = AppPaletteModeLabels.parse(
+      prefs.getString('lazer_legacy_palette'),
+    );
+    final int? accent = prefs.getInt('lazer_legacy_accent');
+    accentColor = accent == null ? null : Color(accent);
+    scrollRetention =
+        (prefs.getDouble('lazer_scroll_retention') ??
+                ScrollMotion.defaultRetention)
+            .clamp(ScrollMotion.minRetention, ScrollMotion.maxRetention);
+    scrollAcceleration =
+        (prefs.getDouble('lazer_scroll_acceleration') ??
+                ScrollMotion.defaultAcceleration)
+            .clamp(ScrollMotion.minAcceleration, ScrollMotion.maxAcceleration);
+    lyricResumeSeconds = (prefs.getDouble('lazer_lyric_resume_seconds') ?? 2)
+        .clamp(1, 10);
+    await Future.wait<void>([
+      _prepareStartupLocale(language),
+      _restoreSelectedSkin(store),
+      _restoreBackgroundImage(store, player: false),
+      _restoreBackgroundImage(store, player: true),
+      if (fontPreferences.family.source == FontSource.imported)
+        _restoreImportedFont(store),
+      if (invertedOpacity &&
+          (storedBrowseOpacity != null || storedPlayerOpacity != null))
+        _migrateBackgroundOpacities(
+          store,
+          browse: storedBrowseOpacity == null ? null : backgroundOpacity,
+          player: storedPlayerOpacity == null ? null : playerBackgroundOpacity,
+        ),
+    ]);
+  }
+
   Future<void> _bootstrap() async {
     final bootClock = Stopwatch()..start();
     AppLog.shared.event('app', 'bootstrap_started');
@@ -2772,6 +3140,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     final initialPlayModeRevision = _playModeRevision;
     try {
       final prefs = await SharedPreferences.getInstance();
+      await restoreStartupAppearance(prefs);
       if (_playModeRevision == initialPlayModeRevision) {
         final mode = prefs.getString(_playModeKey);
         _shuffle =
@@ -2830,262 +3199,9 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       );
       hapticIntensity = (prefs.getDouble('lazer_haptic_intensity') ?? 0.5)
           .clamp(0, 1);
-      themeMode = ThemeMode.values.firstWhere(
-        (mode) => mode.name == prefs.getString('lazer_theme_mode'),
-        orElse: () => ThemeMode.system,
-      );
-      androidStatusBarHidden =
-          prefs.getBool(androidImmersiveStatusBarPreferenceKey) ??
-          deviceIsTablet;
-      unawaited(applyAndroidStatusBarHidden(androidStatusBarHidden));
-      // 皮肤：新键优先；老版本写的是 lazer_builtin_theme（那时只有内置主题）。
-      final String? storedSkin = prefs.getString('lazer_theme_skin');
-      final String? legacySkin = prefs.getString('lazer_builtin_theme');
-      final String? picked = (storedSkin != null && storedSkin.isNotEmpty)
-          ? storedSkin
-          : (legacySkin != null && legacySkin.isNotEmpty ? legacySkin : null);
-      activeThemeId = picked ?? LazerThemeTokens.mio.id;
-      language = AppLanguage.parse(prefs.getString('lazer_language'));
-      backgroundMode = AppBackgroundModeLabels.parse(
-        prefs.getString('lazer_legacy_background') ??
-            (deviceIsWatch ? AppBackgroundMode.nowPlayingStatic.name : null),
-      );
-      playerBackground = AppBackgroundModeLabels.parse(
-        prefs.getString('lazer_player_background') ??
-            (deviceIsWatch
-                ? AppBackgroundMode.nowPlayingStatic.name
-                : AppBackgroundMode.nowPlayingDynamic.name),
-      );
-      final browseFps = prefs.getDouble('lazer_browse_background_fps') ?? 0;
-      browseBackgroundFps = browseFps.isFinite
-          ? (browseFps == 0 ? 0 : browseFps.clamp(10, 1000))
-          : 0;
-      final playerFps = prefs.getDouble('lazer_player_background_fps') ?? 0;
-      playerBackgroundFps = playerFps.isFinite
-          ? (playerFps == 0 ? 0 : playerFps.clamp(10, 1000))
-          : 0;
-      final browseColor = prefs.getInt('lazer_browse_background_color');
-      browseBackgroundColor = browseColor == null ? null : Color(browseColor);
-      final playerColor = prefs.getInt('lazer_player_background_color');
-      playerBackgroundColor = playerColor == null ? null : Color(playerColor);
-      playerBackgroundImagePath = await backgroundImageStore.restore(
-        prefs.getString('lazer_player_background_image'),
-      );
-      final String? storedBackgroundImage = prefs.getString(
-        'lazer_legacy_background_image',
-      );
-      final String? restoredBackgroundImage = await backgroundImageStore
-          .restore(storedBackgroundImage);
-      backgroundImagePath = restoredBackgroundImage;
-      backgroundImageAlignmentX =
-          (prefs.getDouble('lazer_background_image_alignment_x') ?? 0).clamp(
-            kBackgroundImageAlignmentMin,
-            kBackgroundImageAlignmentMax,
-          );
-      backgroundImageAlignmentY =
-          (prefs.getDouble('lazer_background_image_alignment_y') ?? 0).clamp(
-            kBackgroundImageAlignmentMin,
-            kBackgroundImageAlignmentMax,
-          );
-      backgroundImageScale =
-          (prefs.getDouble('lazer_background_image_scale') ?? 1).clamp(
-            kBackgroundImageScaleMin,
-            kBackgroundImageScaleMax,
-          );
-      backgroundBlur = (prefs.getDouble('lazer_background_blur') ?? 0).clamp(
-        kBackgroundBlurMin,
-        kBackgroundBlurMax,
-      );
-      backgroundBlurEnabled =
-          prefs.getBool('lazer_background_blur_enabled') ?? false;
-      cornerFollowsTheme = prefs.getBool('lazer_corner_follows_theme') ?? true;
-      // 老版本把「圆角强度」存成 0–2 的系数（`lazer_corner_strength`）；
-      // 现在单位是 px，读到时按 16 px = 1 换算一次，之后就只写 `lazer_corner_px`。
-      final double? storedPx = prefs.getDouble('lazer_corner_px');
-      final double? legacyScale = prefs.getDouble('lazer_corner_strength');
-      cornerPx =
-          (storedPx ??
-                  (legacyScale == null
-                      ? null
-                      : legacyScale * kCornerPxDefault) ??
-                  kCornerPxDefault)
-              .clamp(kCornerPxMin, kCornerPxMax);
-      capsuleCornerSource = CornerSourceLabels.parse(
-        prefs.getString('lazer_capsule_corner_source'),
-      );
-      capsuleCornerPx =
-          (prefs.getDouble('lazer_capsule_corner_px') ??
-                  AppleShape.capsulePxDefault)
-              .clamp(0.0, AppleShape.capsulePxMax);
-      navBarCornerSource = CornerSourceLabels.parse(
-        prefs.getString('lazer_nav_bar_corner_source'),
-      );
-      navBarCornerPx =
-          (prefs.getDouble('lazer_nav_bar_corner_px') ??
-                  AppleShape.navBarPxDefault)
-              .clamp(0.0, AppleShape.navBarPxMax);
-      backgroundDarkEdgeEnabled =
-          prefs.getBool('lazer_background_dark_edge') ?? true;
-      playerBackgroundImageAlignmentX =
-          (prefs.getDouble('lazer_player_background_image_alignment_x') ?? 0)
-              .clamp(
-                kBackgroundImageAlignmentMin,
-                kBackgroundImageAlignmentMax,
-              );
-      playerBackgroundImageAlignmentY =
-          (prefs.getDouble('lazer_player_background_image_alignment_y') ?? 0)
-              .clamp(
-                kBackgroundImageAlignmentMin,
-                kBackgroundImageAlignmentMax,
-              );
-      playerBackgroundImageScale =
-          (prefs.getDouble('lazer_player_background_image_scale') ?? 1).clamp(
-            kBackgroundImageScaleMin,
-            kBackgroundImageScaleMax,
-          );
-      playerBackgroundBlur =
-          (prefs.getDouble('lazer_player_background_blur') ?? 0).clamp(
-            kBackgroundBlurMin,
-            kBackgroundBlurMax,
-          );
-      playerBackgroundBlurEnabled =
-          prefs.getBool('lazer_player_background_blur_enabled') ?? false;
       mediaShortcuts = MediaShortcutSettings.decode(
         prefs.getString('lazer_media_shortcuts'),
       );
-      if (storedBackgroundImage != null &&
-          restoredBackgroundImage != null &&
-          storedBackgroundImage != restoredBackgroundImage) {
-        // Migrate an absolute path from an older build to the portable name.
-        await prefs.setString(
-          'lazer_legacy_background_image',
-          backgroundImageStore.preferenceValue(restoredBackgroundImage),
-        );
-      }
-      uiAlpha = (prefs.getDouble('lazer_content_opacity') ?? 1).clamp(0.4, 1.0);
-      // The material mode paints no backdrop of its own: DWM composites the
-      // material into the window and a veil on top of it is what made the
-      // surface look like a grey sheet. So the veil starts at zero there, and a
-      // listener who wants the window tinted towards the theme can still move
-      // the slider.
-      //
-      // Old builds stored this preference backwards: the number was the
-      // *material's* share, so the 1.0 on disk meant "no veil at all". Because
-      // the direction is now the same one every other background mode uses, the
-      // stored value is mapped once and written back.
-      final double? storedBrowseOpacity = prefs.getDouble(
-        'lazer_background_opacity',
-      );
-      final double? storedPlayerOpacity = prefs.getDouble(
-        'lazer_player_background_opacity',
-      );
-      final bool invertedOpacity =
-          prefs.getBool('lazer_background_opacity_direction') != false;
-      double readOpacity(double? stored, AppBackgroundMode mode) {
-        final bool material = mode == AppBackgroundMode.windowsMica;
-        if (stored == null) return material ? 0 : 1;
-        final double veil = invertedOpacity ? 1 - stored : stored;
-        return veil.clamp(0.0, 1.0);
-      }
-
-      backgroundOpacity = readOpacity(storedBrowseOpacity, backgroundMode);
-      playerBackgroundOpacity = readOpacity(
-        storedPlayerOpacity,
-        playerBackground,
-      );
-      backgroundOpacityChosen = storedBrowseOpacity != null;
-      playerBackgroundOpacityChosen = storedPlayerOpacity != null;
-      if (invertedOpacity &&
-          (storedBrowseOpacity != null || storedPlayerOpacity != null)) {
-        // One rewrite, then the flag says the stored values already read the
-        // way every other background mode does. Only keys that existed are
-        // written, so a mode that never had a value keeps falling back to its
-        // own default instead of looking like a listener's choice.
-        if (storedBrowseOpacity != null) {
-          await prefs.setDouble('lazer_background_opacity', backgroundOpacity);
-        }
-        if (storedPlayerOpacity != null) {
-          await prefs.setDouble(
-            'lazer_player_background_opacity',
-            playerBackgroundOpacity,
-          );
-        }
-        await prefs.setBool('lazer_background_opacity_direction', false);
-      }
-      titleBarStyle = DesktopTitleBarStyleLabels.parse(
-        prefs.getString('lazer_title_bar_style'),
-      );
-      headerOpacity =
-          (prefs.getDouble('lazer_header_opacity') ?? kHeaderOpacityDefault)
-              .clamp(kHeaderOpacityMin, kHeaderOpacityMax);
-      headerBlur = (prefs.getDouble('lazer_header_blur') ?? kHeaderBlurDefault)
-          .clamp(kHeaderBlurMin, kHeaderBlurMax);
-      bottomBarBlurEnabled =
-          prefs.getBool('lazer_bottom_bar_blur_enabled') ?? true;
-      bottomBarBlur =
-          (prefs.getDouble('lazer_bottom_bar_blur') ?? kBottomBarBlurDefault)
-              .clamp(kBottomBarBlurMin, kBottomBarBlurMax);
-      windowChromeBlurEnabled =
-          prefs.getBool('lazer_window_chrome_blur_enabled') ?? true;
-      windowChromeBlur =
-          (prefs.getDouble('lazer_window_chrome_blur') ??
-                  kWindowChromeBlurDefault)
-              .clamp(kWindowChromeBlurMin, kWindowChromeBlurMax);
-      windowChromeOpacity =
-          (prefs.getDouble('lazer_window_chrome_opacity') ??
-                  kWindowChromeOpacityDefault)
-              .clamp(kWindowChromeOpacityMin, kWindowChromeOpacityMax);
-      final int? chromeColor = prefs.getInt('lazer_window_chrome_color');
-      windowChromeColor = chromeColor == null ? null : Color(chromeColor);
-      dynamicBackgroundQuality = normalizeDynamicBackgroundQuality(
-        prefs.getDouble('lazer_dynamic_background_quality') ??
-            kDynamicBackgroundQualityDefault,
-      );
-      playerBackgroundQuality = normalizeDynamicBackgroundQuality(
-        prefs.getDouble('lazer_player_background_quality') ??
-            kDynamicBackgroundQualityDefault,
-      );
-      uiMode = AppUiModeLabels.parse(prefs.getString('lazer_ui_mode'));
-      layoutStyle = AppLayoutStyleLabels.parse(
-        prefs.getString('lazer_layout_style'),
-      );
-      tabletRailPosition = AppTabletRailPositionLabels.parse(
-        prefs.getString('lazer_tablet_rail_position'),
-      );
-      // Older installs only had the two independent selectors. Preserve the
-      // effective choice until the listener picks the new unified setting.
-      if (!prefs.containsKey('lazer_layout_style')) {
-        layoutStyle = switch (uiMode) {
-          AppUiMode.mobile => AppLayoutStyle.phone,
-          AppUiMode.desktop => AppLayoutStyle.desktop,
-          AppUiMode.auto => AppLayoutStyle.auto,
-        };
-      }
-      playlistColumns = (prefs.getInt('lazer_playlist_columns') ?? 0).clamp(
-        0,
-        kPlaylistColumnsMax,
-      );
-      playlistOrder = List<String>.unmodifiable(<String>[
-        for (final String id
-            in (prefs.getString('lazer_playlist_order') ?? '').split('\n'))
-          if (id.isNotEmpty) id,
-      ]);
-      final String? storedSurface = prefs.getString('lazer_surface');
-      surface = AppSurfaceLabels.parse(storedSurface);
-      if (deviceIsTelevision && storedSurface == null) {
-        // A television boots straight into 大屏幕模式: its panel, its remote and
-        // its viewing distance are the ones that mode is designed for. An
-        // explicit choice (including 自动选择) is never overwritten.
-        surface = AppSurface.tv;
-      }
-      dpiScale = normalizeDpiScale(
-        prefs.getDouble('lazer_dpi_scale') ?? kDpiScaleDefault,
-      );
-      animationSpeed = MotionTiming.normalize(
-        prefs.getDouble(animationSpeedKey) ?? MotionTiming.defaultSpeed,
-      );
-      MotionTiming.speed = animationSpeed;
-      autoDpiScale = prefs.getBool('lazer_auto_dpi_scale') ?? true;
       if (_volumeRevision == 0) {
         _volume = (prefs.getDouble('lazer_volume') ?? 1).clamp(0, 1);
         _unmutedVolume =
@@ -3124,14 +3240,6 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
         prefs.getString('lazer_download_quality'),
       );
       downloadDirectory = prefs.getString('lazer_download_directory');
-      lyricControlsSeconds =
-          (prefs.getDouble('lazer_lyric_controls_seconds') ?? 1.5).clamp(1, 10);
-      lyricBlurEnabled = prefs.getBool('lazer_lyric_blur') ?? true;
-      lyricBlurIntensity =
-          (prefs.getDouble(lyricBlurIntensityKey) ?? defaultLyricBlurIntensity)
-              .clamp(0.0, 1.0);
-      showFrameStats =
-          prefs.getBool('lazer_show_frame_stats') ?? showFrameStats;
       _developerConsoleEnabled =
           prefs.getBool('lazer_developer_console') ?? false;
       luaVmInstructionLimit = normalizeLuaVmInstructionLimit(
@@ -3139,80 +3247,15 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
             kLuaVmInstructionLimitDefault,
       );
       pluginManager.setLuaVmInstructionLimit(luaVmInstructionLimit);
-      lyricFontSize = (prefs.getDouble('lazer_lyric_font_size') ?? 22).clamp(
-        14,
-        40,
-      );
-      lyricFontWeight = normalizeLyricWeight(
-        prefs.getInt('lazer_lyric_font_weight') ?? 600,
-      );
-      lyricFontWeightCustomized =
-          prefs.getBool('lazer_lyric_font_weight_custom') ?? false;
-      fontPreferences = FontPreferences.decode(
-        prefs.getString('lazer_font_preferences'),
-      );
-      try {
-        await ImportedFont.load(fontPreferences.family);
-      } catch (_) {
-        fontPreferences = fontPreferences.withFamily(
-          const FontFamilyPreference(),
-        );
-        // The imported file is gone: rewrite the preference instead of
-        // retrying (and silently falling back) on every launch.
-        try {
-          await prefs.setString(
-            'lazer_font_preferences',
-            fontPreferences.encode(),
-          );
-        } catch (_) {
-          // Preference storage is unavailable; the in-memory fallback stands.
-        }
-      }
-      showLyricRomanization = prefs.getBool(lyricRomanizationKey) ?? true;
-      floatingLyricsEnabled = prefs.getBool(floatingLyricsKey) ?? false;
-      floatingLyricsLocked =
-          prefs.getBool('lazer_floating_lyrics_locked') ?? false;
-      floatingLyricsPositionX = prefs.getDouble(
-        '${floatingLyricsPositionKey}_x',
-      );
-      floatingLyricsPositionY = prefs.getDouble(
-        '${floatingLyricsPositionKey}_y',
-      );
-      desktopLyricsEnabled =
-          desktopLyricsSupported && (prefs.getBool(desktopLyricsKey) ?? false);
-      if (desktopLyricsEnabled) floatingLyricsEnabled = false;
-      lyricsOverlayLines =
-          (prefs.getInt(lyricsOverlayLinesKey) ?? kLyricsOverlayDefaultLines)
-              .clamp(kLyricsOverlayMinLines, kLyricsOverlayMaxLines);
-      lyricLineSpacing =
-          (prefs.getDouble(lyricLineSpacingKey) ?? kLyricsLineSpacingDefault)
-              .clamp(kLyricsLineSpacingMin, kLyricsLineSpacingMax);
       importedEnginePath = prefs.getString('lazer_native_engine_path');
       systemMpvLibraryPath = prefs.getString('lazer_system_mpv_path');
       systemMediaLyrics = prefs.getBool('lazer_system_media_lyrics') ?? true;
       await prefs.remove('lazer_show_artwork_with_lyrics');
-      paletteMode = AppPaletteModeLabels.parse(
-        prefs.getString('lazer_legacy_palette'),
-      );
-      final int? accent = prefs.getInt('lazer_legacy_accent');
-      accentColor = accent == null ? null : Color(accent);
-      scrollRetention =
-          (prefs.getDouble('lazer_scroll_retention') ??
-                  ScrollMotion.defaultRetention)
-              .clamp(ScrollMotion.minRetention, ScrollMotion.maxRetention);
-      scrollAcceleration =
-          (prefs.getDouble('lazer_scroll_acceleration') ??
-                  ScrollMotion.defaultAcceleration)
-              .clamp(
-                ScrollMotion.minAcceleration,
-                ScrollMotion.maxAcceleration,
-              );
-      lyricResumeSeconds = (prefs.getDouble('lazer_lyric_resume_seconds') ?? 2)
-          .clamp(1, 10);
       skippedUpdateVersion = prefs.getString('lazer_skipped_update');
       updateCheckedAt = prefs.getInt('lazer_update_checked_at') ?? 0;
       ghProxyEnabled = prefs.getBool('lazer_update_gh_proxy') ?? ghProxyEnabled;
       _restorePlayUploads(prefs);
+      catalog.devicePlaylists.restore(prefs);
     } catch (_) {}
     // Apply interaction preferences before session and catalogue requests.
     notifyListeners();
@@ -3331,6 +3374,20 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     try {
       await pluginManager.restore();
       if (_presentationDisposed) return;
+      _showStartupSkin = false;
+      // A legacy selection has no owner ID. Once every working plugin has
+      // described its skins, a missing selection should not gate future boots.
+      if (startupSkinNeedsRuntime &&
+          pluginManager.plugins.every(
+            (plugin) => !plugin.enabled || plugin.error == null,
+          )) {
+        await _forgetRemovedSkin();
+      } else {
+        await _syncSelectedSkin();
+      }
+      _startupSkinUnresolved = false;
+      if (_presentationDisposed) return;
+      notifyListeners();
       await _musicPlatforms.synchronizePlugins(refresh: false);
       if (_presentationDisposed) return;
       await _musicPlatforms.restore();
@@ -3717,8 +3774,29 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
 
   // -- catalogue actions ----------------------------------------------------
 
-  Future<SearchResults> search(String query) async {
-    if (!isLocalPlayback) return catalog.search(query);
+  List<MusicGateway> get searchSources => [
+    for (final source in musicConnections)
+      if (source is LocalMusicGateway || source.supports(MusicCapability.search))
+        source,
+  ];
+
+  Future<SearchResults> search(String query) =>
+      isLocalPlayback ? _searchLocal(query) : catalog.search(query);
+
+  /// Use the existing search override whenever the view follows the active
+  /// connection. Searching another connection never selects it for playback.
+  Future<SearchResults> searchOn(MusicGateway source, String query) async {
+    if (identical(source, catalog.connections.active)) return search(query);
+    if (source is LocalMusicGateway) {
+      if (!musicConnections.contains(source)) {
+        throw StateError('Music connection is unavailable.');
+      }
+      return _searchLocal(query);
+    }
+    return catalog.searchOn(source, query);
+  }
+
+  Future<SearchResults> _searchLocal(String query) async {
     await localLibrary.load();
     final terms = query
         .trim()
@@ -3769,7 +3847,88 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     }
     final String trimmed = name.trim();
     if (trimmed.isEmpty) throw ArgumentError('name cannot be blank.');
-    return _musicPlatforms.createPlaylist(trimmed, privacy);
+    return _musicPlatforms.createPlaylist(catalog.activeGateway, trimmed, privacy);
+  }
+
+  /// The cloud destination follows the song being added, including search hits
+  /// from a different connection. Standalone creation uses the browsing source.
+  MusicGateway? playlistGatewayFor(Track? track) {
+    if (track == null) return isLocalPlayback ? null : catalog.activeGateway;
+    final id = MusicId.tryParse(track.id);
+    if (id == null || id.kind != MusicEntityKind.song) return null;
+    return catalog.connections.lookup(id);
+  }
+
+  Future<UserCollections> playlistCollectionsFor(MusicGateway gateway) async {
+    final namespace = gateway.cacheNamespace;
+    if (identical(catalog.activeGateway, gateway)) {
+      if (collections.created.isEmpty && collections.liked == null) {
+        await refreshCollections();
+      }
+      if (identical(catalog.activeGateway, gateway) &&
+          gateway.cacheNamespace == namespace) {
+        if (collectionsError != null &&
+            collections.liked == null && collections.created.isEmpty) {
+          throw StateError(collectionsError!);
+        }
+        return collections;
+      }
+    }
+    final result = await catalog.platformCollections(gateway);
+    if (gateway.cacheNamespace != namespace ||
+        !musicConnections.contains(gateway)) {
+      throw StateError('Music account changed.');
+    }
+    _musicPlatforms.rememberCollections(gateway, result);
+    return result;
+  }
+
+  Future<Playlist?> createPlaylistOn(
+    MusicGateway gateway,
+    String name, {
+    bool privacy = false,
+  }) {
+    if (identical(gateway, catalog.activeGateway)) {
+      return createCloudPlaylist(name, privacy: privacy);
+    }
+    if (!musicConnections.contains(gateway) || gateway.user == null) {
+      throw StateError('Music account unavailable.');
+    }
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) throw ArgumentError.value(name, 'name');
+    return _musicPlatforms.createPlaylist(gateway, trimmed, privacy);
+  }
+
+  List<Playlist> get crossPlatformPlaylists => catalog.devicePlaylists.playlists;
+  (UserCollections, List<Playlist>)? _libraryPlaylistSources;
+  List<Playlist> _libraryPlaylists = const [];
+  List<Playlist> get libraryPlaylists {
+    final sources = (collections, crossPlatformPlaylists);
+    if (_libraryPlaylistSources != sources) {
+      _libraryPlaylistSources = sources;
+      _libraryPlaylists = List.unmodifiable([
+        ?collections.liked,
+        ...crossPlatformPlaylists,
+        ...collections.created,
+        ...collections.subscribed,
+      ]);
+    }
+    return _libraryPlaylists;
+  }
+
+  Future<Playlist> createCrossPlatformPlaylist(String name) async {
+    final playlist = await catalog.devicePlaylists.create(name);
+    if (!_presentationDisposed) notifyListeners();
+    return playlist;
+  }
+
+  Future<void> addTrackToPlaylist(String playlistId, Track track) async {
+    if (CrossPlatformPlaylistStore.owns(playlistId)) {
+      await catalog.devicePlaylists.add(playlistId, track);
+      if (!_presentationDisposed) notifyListeners();
+      return;
+    }
+    await addSongToCloudPlaylist(playlistId, track.id);
   }
 
   /// Adds [trackId] to one of the account's cloud playlists.
@@ -4162,7 +4321,7 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     unawaited(
       _systemWidgets
           .update(
-            track: current ?? _recentTracks.firstOrNull,
+            track: current ?? recentTracks.firstOrNull,
             playing: current != null && playing,
             language: language.code,
           )
@@ -4335,29 +4494,49 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _queueSnapshot = null;
   }
 
-  List<Track> get recentTracks {
-    if (isLocalPlayback) {
-      final available = {
+  (int, int)? _recentSourceRevisions;
+  int _localPlaybackRevision = -1;
+  Map<String, Track> _localPlaybackTracks = const {};
+
+  void _onPlaybackSourcesChanged() {
+    final revisions = (
+      localLibrary.tracksRevision,
+      networkSources.playbackSourcesRevision,
+    );
+    if (_recentSourceRevisions == revisions) return;
+    _recentSourceRevisions = revisions;
+    if (!_presentationDisposed && _recentTracks.isNotEmpty) notifyListeners();
+  }
+
+  Map<String, Track> get _playableFilesById {
+    if (_localPlaybackRevision != localLibrary.tracksRevision) {
+      _localPlaybackTracks = {
         for (final track in localLibrary.playableTracks) track.id: track,
       };
-      return List.unmodifiable(
-        _recentTracks.map((track) => available[track.id]).whereType<Track>(),
-      );
+      _localPlaybackRevision = localLibrary.tracksRevision;
     }
-    return List<Track>.unmodifiable(
-      _recentTracks.where((track) {
-        if (track.localPath != null) return true;
-        if (networkSources.ownsTrackId(track.id)) return true;
-        final reference = MusicId.tryParse(track.id);
-        if (reference == null) return false;
-        try {
-          catalog.connections.resolve(reference);
-          return true;
-        } catch (_) {
-          return false;
-        }
-      }),
-    );
+    return _localPlaybackTracks;
+  }
+
+  bool _hasRemotePlaybackSource(String key) {
+    final id = MusicId.tryParse(key);
+    if (id == null) return networkSources.canResolveTrackId(key);
+    return id.kind == MusicEntityKind.song && catalog.connections.lookup(id) != null;
+  }
+
+  /// Device history keeps its metadata and listening order across catalogs.
+  List<Track> get recentTracks {
+    final files = _playableFilesById;
+    final recent = <Track>[];
+    for (final track in _recentTracks) {
+      final file = files[track.id];
+      if (file == null && !_hasRemotePlaybackSource(track.id)) continue;
+      final path = file?.localPath;
+      recent.add(path == track.localPath
+          ? track
+          : track.copyWith(localPath: path, clearLocalPath: path == null));
+    }
+    return List.unmodifiable(recent);
   }
 
   /// Counts without allocating an immutable snapshot of the queue.
@@ -5293,13 +5472,6 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     Track track, {
     bool Function()? stillCurrent,
   }) async {
-    // Network tracks live behind the loopback gate; asking the local library
-    // or the catalogue about them cannot succeed and would log a miss.
-    if (networkSources.ownsTrackId(track.id)) {
-      final String? url = await networkSources.resolveStream(track);
-      if (stillCurrent != null && !stillCurrent()) return null;
-      return url;
-    }
     final AudioQuality quality = playbackQuality;
     final String? local = await localLibrary.playbackUrl(
       track,
@@ -5307,6 +5479,10 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     );
     if (stillCurrent != null && !stillCurrent()) return null;
     if (local != null) return local;
+    if (networkSources.ownsTrackId(track.id)) {
+      final url = await networkSources.resolveStream(track);
+      return stillCurrent?.call() == false ? null : url;
+    }
     // `stillCurrent` answers "does the caller still want this", while the
     // catalogue asks "should this stop" — the two are inverses, and passing
     // the predicate through unchanged aborts every resolve.
@@ -6285,15 +6461,21 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
       if (raw == null) return;
       final decoded = jsonDecode(raw);
       if (decoded is! List) return;
-      _recentTracks = decoded
-          .whereType<Map<String, dynamic>>()
-          .map(Track.fromJson)
-          .where((track) => track.id.isNotEmpty)
-          .take(_recentTracksLimit)
-          .toList();
-      notifyListeners();
+      final recent = {for (final track in _recentTracks) track.id: track};
+      for (final row in decoded.whereType<Map<String, dynamic>>()) {
+        if (recent.length >= _recentTracksLimit) break;
+        try {
+          final track = Track.fromJson(row);
+          if (track.id.isNotEmpty) recent.putIfAbsent(track.id, () => track);
+        } on TypeError {
+          // Retain valid history even when one saved song is incomplete.
+          continue;
+        }
+      }
+      _recentTracks = recent.values.toList();
+      if (!_presentationDisposed) notifyListeners();
     } catch (_) {
-      _recentTracks = <Track>[];
+      // Ignore an unreadable snapshot; a play since launch still owns history.
     }
   }
 
@@ -7423,6 +7605,8 @@ class AppState extends ChangeNotifier with BuildSafeNotifier {
     _developerConsole?.dispose();
     _sampleListening();
     removeListener(_updateSystemWidget);
+    localLibrary.removeListener(_onPlaybackSourcesChanged);
+    networkSources.removeListener(_onPlaybackSourcesChanged);
     _systemWidgets.dispose();
     listeningStatistics.dispose();
     _pauseSchedule.dispose();
@@ -7476,6 +7660,8 @@ class _LyricsSnapshot {
   final bool pureMusic, imported;
   final DateTime savedAt;
 }
+
+enum PlaylistCreationMode { ask, singlePlatform, crossPlatform }
 
 enum LoopMode { off, all, one }
 

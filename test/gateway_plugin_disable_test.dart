@@ -19,8 +19,10 @@ class _PluginGateway extends TestMusicGateway {
   int homeReads = 0;
   int streamReads = 0;
 
+  _PluginGateway([this.connectionId = 'plugin']);
+
   @override
-  String get connectionId => 'plugin';
+  final String connectionId;
 
   @override
   MusicUser? get user => signedIn
@@ -81,7 +83,7 @@ class _PluginGateway extends TestMusicGateway {
     MusicStreamQuality quality = MusicStreamQuality.original,
   }) async {
     streamReads++;
-    return MusicStream(uri: Uri.parse('https://cdn.test/${song.value}.mp3'));
+    return MusicStream(uri: Uri.https('cdn.test', '/$connectionId/${song.value}.mp3'));
   }
 }
 
@@ -110,17 +112,18 @@ class _PluginManager extends PluginManager {
 /// The catalogue every test uses: real home/collections, but a stream address
 /// that cannot reach the disk cache or the network.
 class _Catalog extends Catalog {
-  int resolveCalls = 0;
   @override
-  Future<String?> audioUrlFor(
+  Future<AudioSource?> audioSourceFor(
     Track track, {
     AudioQuality quality = AudioQuality.exhigh,
+    bool useCache = true,
     bool Function()? isCancelled,
-  }) async {
-    resolveCalls++;
-    if (isCancelled?.call() ?? false) return null;
-    return 'https://cdn.test/${Uri.encodeComponent(track.id)}.mp3';
-  }
+  }) => super.audioSourceFor(
+    track,
+    quality: quality,
+    useCache: false,
+    isCancelled: isCancelled,
+  );
 }
 
 class _Library extends LocalLibrary {
@@ -301,6 +304,49 @@ void main() {
     // The playback ticker outlives the assertions; this test ends silently.
     state.pause();
     await tester.pump();
+  });
+
+  testWidgets('same raw song IDs keep their own connections across play, skip and disable', (tester) async {
+    final first = _PluginGateway('first');
+    final second = _PluginGateway('second');
+    final manager = _PluginManager()..provided.addAll([first, second]);
+    final engine = _Engine();
+    final library = _Library();
+    final state = AppState(
+      catalog: _Catalog(),
+      audioEngine: engine,
+      localLibrary: library,
+      pluginManager: manager,
+    );
+    addTearDown(() {
+      state.dispose();
+      library.dispose();
+    });
+    await tester.runAsync(() => manager.afterChange!.call());
+    final a = _track(first.id(MusicEntityKind.song, '42').cacheKey);
+    final b = _track(second.id(MusicEntityKind.song, '42').cacheKey);
+    await tester.runAsync(() => state.selectMusicConnection(_localKey));
+    state.playQueue([a, b]);
+    await tester.pump();
+    state.next();
+    await tester.pump();
+    expect(engine.loads, ['https://cdn.test/first/42.mp3', 'https://cdn.test/second/42.mp3']);
+    expect(state.recentTracks.map((t) => t.id), [b.id, a.id]);
+    await tester.runAsync(() => state.selectMusicConnection(GatewayRegistry.keyOf(first)));
+    expect(state.recentTracks.map((t) => t.id), [b.id, a.id]);
+    state.playQueue(state.recentTracks);
+    await tester.pump();
+    expect(engine.loads.last, 'https://cdn.test/second/42.mp3');
+    manager.provided.remove(second);
+    await tester.runAsync(() => manager.afterChange!.call());
+    await tester.pump();
+    expect(state.queue.map((t) => t.id), [a.id]);
+    expect(state.recentTracks.map((t) => t.id), [a.id]);
+    final opens = engine.loads.length;
+    state.playQueue([b]);
+    await tester.pump();
+    expect(engine.loads, hasLength(opens));
+    expect(state.playbackFailure?.trackId, b.id);
   });
 
   testWidgets('a re-enabled plugin is adopted again as a live source', (

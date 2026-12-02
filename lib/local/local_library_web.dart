@@ -226,7 +226,7 @@ class LocalLibrary extends ChangeNotifier with BuildSafeNotifier {
 
   Future<String?> playbackUrl(Track track, {AudioQuality? quality}) async {
     final entry = _tracks
-        .where((value) => value.id == track.id || value.path == track.localPath)
+        .where((value) => !value.missing && value.id == track.id)
         .firstOrNull;
     if (entry == null) return null;
     return LocalBlobStore.instance.url(entry.path);

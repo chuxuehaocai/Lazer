@@ -120,6 +120,8 @@ end
 | `host.add_setting(spec)` | 向设置页注册一个受宿主约束的设置项；返回当前值 |
 | `host.add_page(spec)` | 向设置页注册一个由 Flutter 宿主渲染的插件页面；返回 `true` |
 | `host.page(id)` / `host.pages()` | 读取本插件已注册页面的当前描述或概要列表 |
+| `host.pages.list()` | 列出公共内置页的字符串 ID |
+| `host.pages.page_push(id)` / `host.pages.page_pop()` | 在主窗口打开或退出公共页，插件需声明 `permissions.navigation` |
 | `host.update_page(spec)` / `host.set_page_elements(spec)` | 改写页面标题与布局，或整体替换控件列表；返回编辑后的页面 |
 | `host.add_page_element(spec)` / `host.update_page_element(spec)` | 新建控件（可用 `at`、`before`、`after` 定位）或局部改写控件属性 |
 | `host.remove_page_element(spec)` / `host.move_page_element(spec)` | 删除控件或调整控件顺序 |
@@ -350,6 +352,35 @@ return {
   end
 }
 ```
+
+### 打开公共页面
+
+`host.pages.list()` 返回 `{"oobe", "settings", "plugins", "now_playing"}`。四项分别对应使用引导、设置、插件管理和正在播放页。插件可以随时枚举或读取这些常量。`host.info().features` 含 `page_navigation` 的宿主支持导航。
+
+在插件清单中加入 `"permissions": {"navigation": true}`，即可在用户点击插件菜单或控件时打开页面。宿主检查每次调用的页名和权限，检查失败时可用 `pcall` 读取错误。
+
+```lua
+host.pages.page_push(host.pages.oobe)
+host.pages.page_push(host.pages.settings)
+host.pages.page_pop()
+```
+
+`page_push` 在主窗口受理请求后返回 `true`，插件可继续执行。栈顶已经是同一个由此接口打开的页面时，再次调用也返回 `true`。`page_pop` 退出位于栈顶的公共页，已返回根页或栈顶是其它路由时返回 `false`。主窗口尚未就绪或有模态弹窗挡在上方时，导航请求返回 `false`。重新打开使用引导可查看引导内容，原有的引导完成记录保留。`host.pages()` 继续列出当前插件注册的自定义页面。
+
+### 开发者控制台
+
+在已启用的控制台中按 Enter 运行一行 Lua，Shift+Enter 换行，上下方向键浏览历史。表达式直接显示返回值，也支持以 `=` 或 `return` 开头。每个 `host` 成员同时按原名导入，例如 `pages`、`player_state` 和 `json_decode`。独立控制台窗口也使用主窗口的同一会话。
+
+```lua
+1 + 2
+pages.list()
+pages.page_push(pages.oobe)
+player_state().state
+x = 40
+x + 2
+```
+
+可以在一行内用分号连接多条语句，并用 `return` 返回最后的结果。全局变量保留到 `/reset`、关闭控制台功能或 VM 因运行限额重建。`/clear` 只清空输出，`/help` 列出播放控制、日志等命令。控制台声明了页面导航权限，网络、持久化存储、文件、外观和私人资料沿用宿主的权限检查。注册设置项、菜单或自定义页面需要已安装插件的宿主回调。
 
 ### 页面编辑
 

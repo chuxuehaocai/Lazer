@@ -1,0 +1,3 @@
+catalog/manifest.json text eol=lf
+*.wasm binary
+*.zip binary

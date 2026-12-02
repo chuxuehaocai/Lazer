@@ -21,6 +21,7 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
   });
 
   bool get loaded => false;
+  int get playbackSourcesRevision => 0;
 
   Future<void> load() async {}
 
@@ -47,7 +48,9 @@ class NetworkSourcesController extends ChangeNotifier with BuildSafeNotifier {
 
   void cancelScan() {}
 
-  bool ownsTrackId(String id) => false;
+  bool ownsTrackId(String id) => isNetworkOwnedTrackId(id);
+
+  bool canResolveTrackId(String id) => false;
 
   bool isLiveStream(Track track) => false;
 

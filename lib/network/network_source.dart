@@ -2,6 +2,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import '../gateway/music_models.dart';
 import 'remote_source.dart';
 
 /// One configured network source: where it is, how to reach it and how its
@@ -333,9 +334,10 @@ String podcastTrackId(String episodeId) => 'podcast:$episodeId';
 /// podcast episode. These are the ids the controller resolves itself instead of
 /// asking the music catalogue.
 bool isNetworkOwnedTrackId(String id) =>
-    id.startsWith('network:') ||
-    id.startsWith('radio:') ||
-    id.startsWith('podcast:');
+    (id.startsWith('network:') ||
+        id.startsWith('radio:') ||
+        id.startsWith('podcast:')) &&
+    MusicId.tryParse(id) == null;
 
 String? decodeStreamTrackId(String id, String prefix) {
   if (!id.startsWith('$prefix:')) return null;

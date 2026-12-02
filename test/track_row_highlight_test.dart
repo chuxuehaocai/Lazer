@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:lazer_nextgen/data/models.dart';
+import 'package:lazer_nextgen/state/app_state.dart';
 import 'package:lazer_nextgen/ui/widgets.dart';
 import 'package:lazer_nextgen/theme/lazer_theme.dart';
 
@@ -18,8 +19,10 @@ void main() {
       coverSeed: 1,
     );
 
+    final state = AppState();
+    addTearDown(state.dispose);
     await tester.pumpWidget(
-      const MaterialApp(
+      MaterialApp(
         showSemanticsDebugger: false,
         home: Scaffold(
           body: SizedBox(
@@ -28,7 +31,7 @@ void main() {
             child: AppTrackRow(
               track: track,
               index: 0,
-              current: true,
+              currentIndicator: CurrentTrackIndicator(state: state),
               onTap: _noop,
             ),
           ),

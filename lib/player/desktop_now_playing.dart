@@ -385,8 +385,7 @@ class DesktopNowPlaying extends StatelessWidget {
   }
 }
 
-/// Adds the current song to one of the account's cloud playlists, or creates
-/// a playlist and adds it in one step (the official 收藏到歌单 flow).
+/// Opens the playlist picker for the current song.
 class _AddToPlaylistButton extends StatelessWidget {
   const _AddToPlaylistButton({required this.state, required this.track});
   final AppState state;
@@ -394,20 +393,14 @@ class _AddToPlaylistButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool cloud = track.isServiceTrack && track.localPath == null;
     final bool inlineChrome = _usesWindowCapsule(context);
     final bool capsuleInk = _usesCapsuleInk(context);
     return AccessibleIconButton(
       key: const ValueKey('desktop-add-to-playlist'),
-      // See the capsule's close button: a tooltip would nest a second overlay
-      // under the portal that paints these actions. Each sink spells the label
-      // out because the i18n gate reads literals at the call site.
-      tooltip: inlineChrome ? null : (cloud ? '添加到歌单' : '本地歌曲无法添加到云端歌单'),
-      semanticLabel: inlineChrome ? (cloud ? '添加到歌单' : '本地歌曲无法添加到云端歌单') : null,
-      onPressed: cloud
-          ? () =>
-                unawaited(showAddToPlaylistDialog(context, state, track: track))
-          : null,
+      tooltip: inlineChrome ? null : '添加到歌单',
+      semanticLabel: inlineChrome ? '添加到歌单' : null,
+      onPressed: () =>
+          unawaited(showAddToPlaylistDialog(context, state, track: track)),
       color: capsuleInk ? null : context.colors.onPlayer,
       icon: const Icon(Icons.playlist_add_rounded),
     );

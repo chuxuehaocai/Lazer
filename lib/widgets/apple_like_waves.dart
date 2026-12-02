@@ -10,10 +10,9 @@ import '../visualizer/apple_like_waves_samples.dart';
 
 /// Apple-like audio capsules driven by the live playback clock.
 ///
-/// The upstream component separates signal analysis from presentation. The app
-/// keeps that boundary here as well. [SpectrumAnalyzer] owns the 2048-sample
-/// FFT and envelope chain, while this widget advances the same capsule spring
-/// from the current track and playback state.
+/// Displays attached to the same playback state share a 2048-sample FFT for
+/// each animation frame. Each display runs its own [SpectrumBands] envelope
+/// and capsule springs for its requested band count.
 ///
 /// The analysed window is the engine's own PCM whenever an engine can publish
 /// it ([AnalysisSampleSource]): the native `lazer-audio` session taps the block
@@ -40,206 +39,276 @@ class AppleLikeWaves extends StatefulWidget {
 
   /// Sample rate assumed when no engine reports one.
   ///
-  /// Engines that publish PCM report the rate they negotiated, and the FFT is
-  /// rebuilt for it; this is the fallback for the synthetic path only.
+  /// Engines that publish PCM report the rate used to map FFT bins to bands.
   static const double defaultSampleRate = 48000;
 
   @override
   State<AppleLikeWaves> createState() => _AppleLikeWavesState();
 }
 
-class _AppleLikeWavesState extends State<AppleLikeWaves>
-    with SingleTickerProviderStateMixin {
-  late final Ticker _ticker;
-  late SpectrumAnalyzer _analyzer;
-  late CapsuleSpringFollower _follower;
-  final AnalysisSampleWindow _window = AnalysisSampleWindow();
-  double _sampleRate = AppleLikeWaves.defaultSampleRate;
-  List<double> _positions = const <double>[];
-  Duration? _lastElapsed;
-  String? _trackId;
-  int _trackSeed = 0;
+/// One input window for all visible waveforms following an AppState.
+class _PlaybackSpectrum {
+  static final _byState = Expando<_PlaybackSpectrum>();
 
-  int get _count => math.max(1, widget.bandCount);
+  static _PlaybackSpectrum acquire(AppState state) {
+    final spectrum = _byState[state] ??= _PlaybackSpectrum();
+    spectrum._readers++;
+    return spectrum;
+  }
 
-  /// The engine's PCM tap, when this launch has one. The app's engine surface is
-  /// engine-agnostic, so the capability is asked for rather than assumed.
-  AnalysisSampleSource? get _sampleSource {
-    final AudioEngine? engine = widget.state.audioEngine;
-    return engine is AnalysisSampleSource
+  final _window = AnalysisSampleWindow(windowSize: SpectrumBands.fftSize);
+  final _fft = RealFFT(SpectrumBands.fftSize);
+  CircularBuffer? _syntheticHistory;
+  AudioEngine? _engine;
+  String? trackId;
+  double sampleRate = AppleLikeWaves.defaultSampleRate;
+  int revision = 0;
+  int _readers = 0;
+  List<double>? _magnitudes;
+
+  void release() {
+    if (--_readers == 0) {
+      _magnitudes = null;
+      _syntheticHistory = null;
+      _engine = null;
+    }
+  }
+
+  void _endFrame(Duration _) => _magnitudes = null;
+
+  List<double> read(AppState state) {
+    final track = state.current!;
+    final engine = state.audioEngine;
+    final source = engine is AnalysisSampleSource
         ? engine as AnalysisSampleSource
         : null;
+    final reportedRate = source?.analysisSampleRate ?? 0.0;
+    final rate = reportedRate.isFinite && reportedRate > 0.5
+        ? math.max(1.0, reportedRate)
+        : AppleLikeWaves.defaultSampleRate;
+    final inputChanged =
+        !identical(engine, _engine) ||
+        track.id != trackId ||
+        rate != sampleRate;
+    final cached = _magnitudes;
+    if (!inputChanged && cached != null) return cached;
+
+    final wasReal = _window.usingRealSamples;
+    final real = _window.pull(source);
+    if (inputChanged || real != wasReal) {
+      _engine = engine;
+      trackId = track.id;
+      sampleRate = rate;
+      _syntheticHistory = null;
+      revision++;
+    }
+    final List<double> samples;
+    if (real) {
+      samples = _window.samples;
+    } else {
+      _window.fillSynthetic(
+        startSeconds:
+            state.precisePosition.inMicroseconds /
+            Duration.microsecondsPerSecond,
+        sampleRate: rate,
+        seed: (track.coverSeed * 31 + track.id.hashCode) & 0x7fffffff,
+        level: state.volume,
+      );
+      final history = _syntheticHistory ??= CircularBuffer(
+        SpectrumBands.fftSize,
+      );
+      history.push(_window.samples);
+      samples = history.snapshot();
+    }
+    // Tickers have individual elapsed clocks. Expire at the frame boundary,
+    // even when two consecutive frames have the same reported timestamp.
+    if (cached == null) {
+      SchedulerBinding.instance.addPostFrameCallback(_endFrame);
+    }
+    return _magnitudes = _fft.computeMagnitudes(samples);
   }
+}
+
+enum _WavePhase { idle, playing, settling }
+
+class _AppleLikeWavesState extends State<AppleLikeWaves>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  static final SpringSettings _spring = TuningProfile.defaultProfile.spring;
+  static final CapsuleSpringSolver _playSpring =
+      CapsuleSpringSolver.fromDuration(
+        _spring.duration,
+        dampingFraction: _spring.damping,
+      );
+  static final CapsuleSpringSolver _pauseSpring =
+      CapsuleSpringSolver.fromDuration(
+        _spring.pauseDuration,
+        dampingFraction: _spring.pauseDamping,
+      );
+
+  late final Ticker _ticker;
+  final _repaint = _WaveRepaint();
+  _PlaybackSpectrum? _spectrum;
+  SpectrumBands? _bands;
+  int _inputRevision = -1;
+  late CapsuleSpringFollower _follower;
+  late List<double> _resting;
+  _WavePhase _phase = _WavePhase.idle;
+  bool _motionEnabled = false;
+  Duration? _lastElapsed;
+  late final _pauseClock = WidgetsBinding.instance.samplingClock.stopwatch();
+  String? _trackId;
+
+  int get _count => math.max(1, widget.bandCount);
 
   @override
   void initState() {
     super.initState();
-    _createSignalState();
-    widget.state.addListener(_stateChanged);
     _ticker = createTicker(_onTick);
+    _createSignalState();
+    widget.state.addListener(_syncTicker);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _motionEnabled =
+        TickerMode.valuesOf(context).enabled &&
+        Visibility.of(context) &&
+        !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     _syncTicker();
   }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncTicker();
 
   @override
   void didUpdateWidget(covariant AppleLikeWaves oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.state != widget.state) {
-      oldWidget.state.removeListener(_stateChanged);
-      widget.state.addListener(_stateChanged);
+      oldWidget.state.removeListener(_syncTicker);
+      widget.state.addListener(_syncTicker);
     }
     if (oldWidget.state != widget.state ||
         oldWidget.bandCount != widget.bandCount) {
       _createSignalState();
+    } else if (oldWidget.reactivity != widget.reactivity) {
+      _bands?.reactivity = math.max(0.0, widget.reactivity);
     }
     _syncTicker();
   }
 
-  void _stateChanged() {
-    if (!mounted) return;
-    _syncTicker();
+  void _stopReading() {
+    _spectrum?.release();
+    _spectrum = null;
   }
 
   void _syncTicker() {
-    final bool active =
-        widget.state.current != null &&
-        widget.state.playing &&
-        widget.state.audioReady;
-    if (active && !_ticker.isActive) {
-      _ticker.start();
-    } else if (!active && _ticker.isActive) {
-      _ticker.stop();
-      _lastElapsed = null;
-      _settle();
-    }
-  }
-
-  /// Parks every capsule at its resting height.
-  ///
-  /// Without this a paused track keeps painting the last frame it animated, so
-  /// the header of a list would show a frozen song. The rebuild is skipped while
-  /// the framework is already building this widget (`didUpdateWidget`), because
-  /// that frame repaints it anyway and `setState` is not allowed there.
-  void _settle() {
-    _analyzer.reset();
-    _follower.reset();
-    _window.reset();
-    _lastElapsed = null;
-    if (_positions.every((double value) => value == 0)) return;
-    _positions = List<double>.filled(_count, 0);
-    if (!mounted ||
-        SchedulerBinding.instance.schedulerPhase ==
-            SchedulerPhase.persistentCallbacks) {
+    if (!_motionEnabled || !WidgetsBinding.instance.framesEnabled) {
+      if (_phase != _WavePhase.idle) _finishAtRest();
       return;
     }
-    setState(() {});
+    final AppState state = widget.state;
+    if (state.current != null && state.playing && state.audioReady) {
+      if (_phase == _WavePhase.playing) return;
+      _phase = _WavePhase.playing;
+      _spectrum = _PlaybackSpectrum.acquire(state);
+      _inputRevision = -1;
+      _follower.solver = _playSpring;
+      _lastElapsed = null;
+      if (!_ticker.isActive) _ticker.start();
+    } else if (_phase == _WavePhase.playing) {
+      // The sample tap goes idle immediately. The same spring keeps its last
+      // position and velocity until it reaches rest or playback resumes.
+      _stopReading();
+      _phase = _WavePhase.settling;
+      _follower.solver = _pauseSpring;
+      _pauseClock
+        ..reset()
+        ..start();
+    }
   }
 
-  /// The clock rate of the samples about to be analysed.
-  double get _reportedSampleRate {
-    final double rate = _sampleSource?.analysisSampleRate ?? 0;
-    return rate.isFinite && rate > 0.5
-        ? rate
-        : AppleLikeWaves.defaultSampleRate;
-  }
-
-  /// Rebuilds the analyser when the engine negotiated a different clock.
-  ///
-  /// Band edges are frequencies but the FFT works in bins, and the bin width is
-  /// `rate / 2048`: analysing a 44.1 kHz stream at an assumed 48 kHz moves every
-  /// capsule to the wrong frequency. The cost is one frame of spring state at a
-  /// track boundary, where the waveform restarts anyway.
-  void _syncSampleRate() {
-    final double rate = _reportedSampleRate;
-    if ((rate - _sampleRate).abs() < 0.5) return;
-    _sampleRate = rate;
-    _analyzer = SpectrumAnalyzer(
-      bandCount: _count,
-      sampleRate: rate,
-      reactivity: widget.reactivity,
-    );
+  void _finishAtRest() {
+    _stopReading();
+    _ticker.stop();
+    _phase = _WavePhase.idle;
+    _lastElapsed = null;
+    _follower.reset();
+    _repaint.changed();
   }
 
   void _createSignalState() {
-    // A different [AppState] can mean a different engine, and therefore a
-    // different clock: pick the rate up before the analyser is built.
-    _sampleRate = _reportedSampleRate;
-    _analyzer = SpectrumAnalyzer(
-      bandCount: _count,
-      sampleRate: _sampleRate,
-      reactivity: widget.reactivity,
-    );
-    _follower = CapsuleSpringFollower(
-      count: _count,
-      solver: CapsuleSpringSolver.fromDuration(
-        TuningProfile.defaultProfile.spring.duration,
-        dampingFraction: TuningProfile.defaultProfile.spring.damping,
-      ),
-    );
-    _positions = List<double>.filled(_count, 0);
+    _stopReading();
+    _bands = null;
+    _ticker.stop();
+    _phase = _WavePhase.idle;
+    _follower = CapsuleSpringFollower(count: _count, solver: _playSpring);
+    _resting = List<double>.filled(_count, 0);
     _lastElapsed = null;
     _trackId = null;
-    _trackSeed = 0;
-    _window.reset();
   }
 
   void _onTick(Duration elapsed) {
-    if (!mounted) return;
+    // audioReady also reflects the engine's current readiness between notices.
+    _syncTicker();
+    if (_phase == _WavePhase.idle) return;
     final Duration? previous = _lastElapsed;
     _lastElapsed = elapsed;
-    final double dt = previous == null
-        ? 1.0 / 60.0
+    double dt = previous == null
+        ? 0
         : (elapsed - previous).inMicroseconds / Duration.microsecondsPerSecond;
-    final double frameDt = dt.clamp(0.001, 0.1).toDouble();
-    final AppState state = widget.state;
-    final track = state.current;
-    if (track?.id != _trackId) {
-      _trackId = track?.id;
-      _trackSeed = track == null
-          ? 0
-          : ((track.coverSeed * 31 + track.id.hashCode) & 0x7fffffff);
-      _analyzer.reset();
-      _follower.reset();
+
+    if (_phase == _WavePhase.settling) {
+      // A pause can arrive near the end of a long gap between frames. Only
+      // the part after the pause belongs to the returning spring.
+      if (_pauseClock.isRunning) {
+        _pauseClock.stop();
+        final sincePause =
+            _pauseClock.elapsedMicroseconds /
+            Duration.microsecondsPerSecond /
+            timeDilation;
+        dt = math.min(dt, sincePause);
+      }
+      _follower.step(targets: _resting, dt: dt, limitFrameGap: false);
+      if (_follower.isSettled(_resting)) {
+        _finishAtRest();
+        return;
+      }
+    } else {
+      final spectrum = _spectrum!;
+      final magnitudes = spectrum.read(widget.state);
+      var bands = _bands;
+      if (bands == null || bands.sampleRate != spectrum.sampleRate) {
+        _bands = bands = SpectrumBands(
+          bandCount: _count,
+          sampleRate: spectrum.sampleRate,
+          reactivity: widget.reactivity,
+        );
+      } else if (_inputRevision != spectrum.revision) {
+        bands.reset();
+      }
+      _inputRevision = spectrum.revision;
+      if (_trackId != spectrum.trackId) {
+        _trackId = spectrum.trackId;
+        _follower.reset();
+      }
+      final double frameDt = previous == null ? 1 / 60 : dt.clamp(0.001, 0.1);
+      _follower.step(
+        targets: bands.stepMagnitudes(magnitudes, frameDt),
+        dt: frameDt,
+      );
     }
-
-    _syncSampleRate();
-    _analyzer.pushSamples(_samplesFor(state));
-    final List<double> targets = state.playing && track != null
-        ? _analyzer.step(frameDt)
-        : List<double>.filled(_count, 0);
-    _follower.solver = state.playing
-        ? CapsuleSpringSolver.fromDuration(
-            TuningProfile.defaultProfile.spring.duration,
-            dampingFraction: TuningProfile.defaultProfile.spring.damping,
-          )
-        : CapsuleSpringSolver.fromDuration(
-            TuningProfile.defaultProfile.spring.pauseDuration,
-            dampingFraction: TuningProfile.defaultProfile.spring.pauseDamping,
-          );
-    _positions = List<double>.of(_follower.step(targets: targets, dt: frameDt));
-    setState(() {});
-  }
-
-  /// The PCM window for this frame: engine samples first, decorative shape last.
-  List<double> _samplesFor(AppState state) {
-    if (_window.pull(_sampleSource)) return _window.samples;
-    final track = state.current;
-    final bool audible = track != null && state.playing && state.audioReady;
-    _window.fillSynthetic(
-      startSeconds: audible
-          ? state.precisePosition.inMicroseconds /
-                Duration.microsecondsPerSecond
-          : 0,
-      sampleRate: _sampleRate,
-      seed: _trackSeed,
-      level: audible ? state.volume : 0,
-    );
-    return _window.samples;
+    _repaint.changed();
   }
 
   @override
   void dispose() {
-    widget.state.removeListener(_stateChanged);
+    _stopReading();
+    WidgetsBinding.instance.removeObserver(this);
+    widget.state.removeListener(_syncTicker);
     _ticker.dispose();
+    _repaint.dispose();
     super.dispose();
   }
 
@@ -253,11 +322,14 @@ class _AppleLikeWavesState extends State<AppleLikeWaves>
       height: widget.height,
       width: double.infinity,
       child: ExcludeSemantics(
-        child: CustomPaint(
-          painter: _AppleLikeWavesPainter(
-            positions: _positions,
-            color: ink,
-            widthExpansion: TuningProfile.defaultProfile.spring.widthExpansion,
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _AppleLikeWavesPainter(
+              repaint: _repaint,
+              follower: _follower,
+              color: ink,
+              widthExpansion: _spring.widthExpansion,
+            ),
           ),
         ),
       ),
@@ -265,19 +337,25 @@ class _AppleLikeWavesState extends State<AppleLikeWaves>
   }
 }
 
+class _WaveRepaint extends ChangeNotifier {
+  void changed() => notifyListeners();
+}
+
 class _AppleLikeWavesPainter extends CustomPainter {
   const _AppleLikeWavesPainter({
-    required this.positions,
+    required super.repaint,
+    required this.follower,
     required this.color,
     required this.widthExpansion,
   });
 
-  final List<double> positions;
+  final CapsuleSpringFollower follower;
   final Color color;
   final double widthExpansion;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final positions = follower.positions;
     if (positions.isEmpty || size.isEmpty) return;
     const double spacing = 3.0;
     final double capsuleWidth = math.min(4.0, size.width / positions.length);
@@ -309,7 +387,7 @@ class _AppleLikeWavesPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _AppleLikeWavesPainter oldDelegate) =>
-      oldDelegate.positions != positions ||
+      oldDelegate.follower != follower ||
       oldDelegate.color != color ||
       oldDelegate.widthExpansion != widthExpansion;
 }

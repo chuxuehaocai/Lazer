@@ -399,16 +399,11 @@ class LocalLibrary extends ChangeNotifier with BuildSafeNotifier {
   Future<File?> localFileFor(Track track, {AudioQuality? quality}) async {
     final Future<void>? pending = _loading;
     if (pending != null) await pending;
-    final String? localPath = track.localPath;
-    final String? pathKey = localPath == null
-        ? null
-        : _normalize(_absolute(localPath));
+    // A download path can be reused for a different song. Only renditions of
+    // the requested identity may stand in for its network stream.
     final List<LocalTrack> candidates = <LocalTrack>[
       for (final LocalTrack entry in _tracks)
-        if (!entry.missing &&
-            (entry.track.id == track.id ||
-                pathKey != null && _normalize(entry.path) == pathKey))
-          entry,
+        if (!entry.missing && entry.id == track.id) entry,
     ];
     int indexedRevision = _tracksRevision;
     Set<LocalTrack>? live;

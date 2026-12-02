@@ -83,11 +83,7 @@ void main() {
         _host(
           Column(
             children: [
-              AppArtistTrackCard(
-                track: _tracks(1).first,
-                current: false,
-                onTap: () {},
-              ),
+              AppArtistTrackCard(track: _tracks(1).first, onTap: () {}),
               AppTrackRow(track: _tracks(1).first, index: 0, onTap: () {}),
               HomeActionShelf(
                 busy: false,

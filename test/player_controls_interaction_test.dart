@@ -90,6 +90,31 @@ double _value(WidgetTester tester) => tester.widget<Slider>(_slider).value;
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('the labelled seek slider accepts both accessibility actions', (
+    tester,
+  ) async {
+    final state = _ControlState();
+    addTearDown(state.dispose);
+    await tester.pumpWidget(_host(PlayerSeekBar(state: state)));
+
+    final progress = find.semantics.byLabel('播放进度');
+    expect(
+      progress.evaluate().single,
+      isSemantics(
+        value: '20%',
+        isSlider: true,
+        hasIncreaseAction: true,
+        hasDecreaseAction: true,
+      ),
+    );
+    tester.semantics.increase(progress);
+    await tester.pump();
+    expect(state.seeks.single, greaterThan(.2));
+    tester.semantics.decrease(progress);
+    await tester.pump();
+    expect(state.seeks.last, closeTo(.2, .001));
+  });
+
   testWidgets('seek cannot commit when the pointer is canceled', (
     tester,
   ) async {

@@ -13,6 +13,7 @@ import '../ui/widgets.dart';
 import '../widgets/apple_ui.dart';
 import '../widgets/build_safe_state.dart';
 import '../widgets/interaction_feedback.dart';
+import '../widgets/playlist_picker_dialog.dart';
 import '../widgets/spring_buttons.dart';
 import 'network_browse_page.dart';
 import 'network_library.dart';
@@ -578,17 +579,24 @@ class _NetworkSourcesPageState extends State<NetworkSourcesPage>
       ),
       SliverPadding(
         padding: EdgeInsets.symmetric(horizontal: inset),
-        sliver: SliverList.builder(
-          itemCount: tracks.length,
-          itemBuilder: (BuildContext context, int index) {
-            final Track track = tracks[index];
-            return AppTrackRow(
-              key: ValueKey<String>('network-indexed-row-$index'),
-              track: track,
-              index: index,
-              onTap: () => widget.state.playQueue(tracks, startIndex: index),
-              onMenuRequested: (Offset position) =>
-                  unawaited(_showIndexedMenu(tracks, index, position)),
+        sliver: ListenableBuilder(
+          listenable: widget.state,
+          builder: (context, _) {
+            final indicatorAt = CurrentTrackIndicator.forList(
+              widget.state,
+              tracks,
+            );
+            return SliverList.builder(
+              itemCount: tracks.length,
+              itemBuilder: (context, index) => AppTrackRow(
+                key: ValueKey<String>('network-indexed-row-$index'),
+                track: tracks[index],
+                index: index,
+                currentIndicator: indicatorAt(index),
+                onTap: () => widget.state.playQueue(tracks, startIndex: index),
+                onMenuRequested: (position) =>
+                    unawaited(_showIndexedMenu(tracks, index, position)),
+              ),
             );
           },
         ),
@@ -616,12 +624,17 @@ class _NetworkSourcesPageState extends State<NetworkSourcesPage>
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12 * AppleShape.scaleOf(context))),
       items: <PopupMenuEntry<String>>[
         const PopupMenuItem<String>(value: 'play', child: TrText('播放')),
+        const PopupMenuItem<String>(value: 'playlist', child: TrText('添加到歌单')),
         const PopupMenuItem<String>(value: 'remove', child: TrText('从索引移除')),
       ],
     );
     if (!mounted || action == null) return;
     if (action == 'play') {
       widget.state.playQueue(tracks, startIndex: index);
+      return;
+    }
+    if (action == 'playlist') {
+      await showAddToPlaylistDialog(context, widget.state, track: tracks[index]);
       return;
     }
     final NetworkTrackEntry? entry = network.entryForTrackId(tracks[index].id);

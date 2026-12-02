@@ -20,9 +20,11 @@ class SemanticsPortal extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext context) => Semantics(
-    // 不建独立语义容器：容器节点在页面重建/隐藏时最容易变成孤立 AX 节点，
-    // 引擎就会刷 "will not be in the tree"。标签合并到最近的可聚焦节点即可。
-    container: false,
+    // Keep this overlay's paint-order children separate from the control's
+    // traversal anchor. Otherwise a slider indicator can reach the native
+    // accessibility tree through both its overlay and its anchor in one frame.
+    container: true,
+    explicitChildNodes: true,
     child: Overlay.wrap(
       alwaysSizeToContent: true,
       clipBehavior: Clip.none,

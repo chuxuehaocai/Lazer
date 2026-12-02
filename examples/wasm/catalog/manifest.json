@@ -1,0 +1,14 @@
+{
+  "apiVersion": 1,
+  "runtime": "wasm",
+  "type": "gateway",
+  "id": "example.wasm.catalog",
+  "name": "Wasm Pocket Catalog",
+  "version": "1.0.0",
+  "description": "Two searchable local tracks with self-contained WAV previews.",
+  "author": "Lazer example plugins",
+  "entry": "main.wasm",
+  "provider": "wasmdemo",
+  "capabilities": ["search"],
+  "auth": []
+}

@@ -1,12 +1,11 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 
-import '../plugins/lua_plugin_runtime.dart';
 import '../plugins/plugin_manifest.dart' show PluginException;
+import '../plugins/plugin_runtime.dart';
 import 'music_gateway.dart';
 
-/// Provider-neutral adapter for a Lua plugin. A plugin returns JSON-shaped
-/// values; this class is deliberately the only place that turns them into
-/// client models, keeping Lua independent from Dart and Flutter.
+/// Provider-neutral adapter for plugin operations returning JSON-shaped values.
+/// This is the common mapping from those values to the client's music models.
 class LuaMusicGateway extends MusicAccountGateway {
   LuaMusicGateway({
     required this.runtime,
@@ -18,8 +17,9 @@ class LuaMusicGateway extends MusicAccountGateway {
     this.loginHint,
     this.cookieHint,
     this.forgotPasswordUrl,
+    this.restrictStreamToWebUrls = false,
   });
-  final LuaPluginRuntime runtime;
+  final PluginRuntime runtime;
   final String? pluginId;
   @override
   final Set<String> authenticationMethods;
@@ -27,6 +27,12 @@ class LuaMusicGateway extends MusicAccountGateway {
   @override
   @override
   final String? loginHint, cookieHint, forgotPasswordUrl;
+
+  /// Wasm modules are untrusted binaries with no host imports. Unlike the
+  /// legacy Lua embed path, a `file:` URL or a bare absolute path there would
+  /// let the player read arbitrary host files. Wasm streams are limited to
+  /// absolute HTTP(S) sources and in-memory audio `data:` URIs.
+  final bool restrictStreamToWebUrls;
   bool supportsAuthentication(String method) =>
       authenticationMethods.contains(method);
 
@@ -502,8 +508,13 @@ class LuaMusicGateway extends MusicAccountGateway {
         'quality': quality.name,
       }),
     );
+    final String url = _string(raw['url']);
+    final Uri uri = Uri.parse(url);
+    if (restrictStreamToWebUrls && !_isAllowedWasmStream(uri)) {
+      throw const PluginException('插件返回了不允许的音源地址。'); // i18n:key
+    }
     return MusicStream(
-      uri: Uri.parse(_string(raw['url'])),
+      uri: uri,
       contentType: raw['contentType'] as String?,
       suffix: raw['suffix'] as String?,
       bitRate: (raw['bitRate'] as num?)?.toInt(),
@@ -511,6 +522,16 @@ class LuaMusicGateway extends MusicAccountGateway {
       transcoded: raw['transcoded'] == true,
       headers: Map<String, String>.from(raw['headers'] as Map? ?? const {}),
     );
+  }
+
+  static bool _isAllowedWasmStream(Uri uri) {
+    if (uri.scheme == 'http' || uri.scheme == 'https') {
+      return uri.hasAuthority && uri.userInfo.isEmpty && uri.host.isNotEmpty;
+    }
+    if (uri.scheme == 'data') {
+      return (uri.data?.mimeType ?? '').startsWith('audio/');
+    }
+    return false;
   }
 
   @override

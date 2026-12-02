@@ -1,13 +1,15 @@
 // i18n:data — platform-support messages are interface keys shown by the plugin
 // UI through `context.tr`.
 import 'plugin_manifest.dart';
+import 'plugin_page_navigation.dart';
+import 'plugin_runtime.dart';
 import '../utils/system_http.dart';
 import '../state/ui_preferences.dart';
 
 /// Web-safe facade. Browser deployments can still inspect plugin metadata;
 /// network plugins are enabled by the native client where ZIP storage and
 /// isolates are available.
-class LuaPluginRuntime {
+class LuaPluginRuntime implements PluginRuntime {
   bool get acceptsCalls => false;
   int get sessionRevision => 0;
   LuaPluginRuntime({
@@ -29,6 +31,7 @@ class LuaPluginRuntime {
     this.onPlayerMenuItemAdded,
     this.onPageAdded,
     this.onPageEdited,
+    this.pageNavigation,
     this.onPlayerControl,
     this.onColors,
     this.onLog,
@@ -54,6 +57,7 @@ class LuaPluginRuntime {
   onPlayerMenuItemAdded;
   final Future<Object?> Function(Map<String, dynamic> spec)? onPageAdded;
   final Future<Object?> Function(Map<String, dynamic> spec)? onPageEdited;
+  final PluginPageNavigation? Function()? pageNavigation;
   final Future<Object?> Function(Map<String, dynamic> spec)? onPlayerControl;
   final Future<Object?> Function(Map<String, dynamic> spec)? onColors;
   final void Function(Map<String, dynamic> record)? onLog;
@@ -70,8 +74,10 @@ class LuaPluginRuntime {
     instructionLimit = normalizeLuaVmInstructionLimit(value);
   }
 
+  @override
   Future<void> start() =>
       Future.error(const PluginException('当前平台不支持 Lua 插件运行时。'));
+  @override
   Future<Object?> invoke(
     String operation, [
     Map<String, dynamic> args = const {},
@@ -82,12 +88,15 @@ class LuaPluginRuntime {
   ///
   /// The native implementation waits for its isolate to release the listen
   /// ports; the browser build has nothing to release, so this is immediate.
+  @override
   Future<void> get settled => Future<void>.value();
 
+  @override
   Future<void> shutdown() async {
     close();
   }
 
+  @override
   void close() {}
   void updateProxy({required ProxyMode mode, String? endpoint}) {}
   Future<List<String>> evaluate(String source) =>

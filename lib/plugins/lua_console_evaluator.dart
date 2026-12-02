@@ -1,5 +1,7 @@
+import 'dart:convert';
+
 import 'package:lua_dardo_plus/lua.dart';
-// The vendored interpreter exposes instruction dispatch on its implementation.
+// The interpreter exposes instruction dispatch on its implementation.
 // ignore: implementation_imports
 import 'package:lua_dardo_plus/src/state/lua_state_impl.dart';
 
@@ -74,11 +76,14 @@ class ConsoleCapableLuaState extends LuaStateImpl {
 
     setTop(0);
     register('print', (state) {
-      write(
-        [
-          for (var i = 1; i <= state.getTop(); i++) _display(state, i),
-        ].join('\t'),
-      );
+      if (output.length >= 200 || characters >= 32 * 1024) return 0;
+      final line = StringBuffer();
+      for (var i = 1; i <= state.getTop(); i++) {
+        if (line.length >= 32 * 1024 - characters) break;
+        if (i > 1) line.write('\t');
+        line.write(_display(state, i));
+      }
+      write(line.toString());
       return 0;
     });
     // Coroutine states do not inherit the instruction counter. Interactive
@@ -103,6 +108,7 @@ class ConsoleCapableLuaState extends LuaStateImpl {
       }
       await callAsync(0, luaMultret);
       for (var i = 1; i <= getTop(); i++) {
+        if (output.length >= 200 || characters >= 32 * 1024) break;
         write(_display(this, i));
       }
       return output;
@@ -119,5 +125,40 @@ String _display(LuaState lua, int index) => switch (lua.type(index)) {
   LuaType.luaNumber =>
     lua.isInteger(index) ? '${lua.toInteger(index)}' : '${lua.toNumber(index)}',
   LuaType.luaString => lua.toStr(index) ?? '',
+  LuaType.luaTable => _displayTable(lua, index),
   final type => '<${type.name}>',
 };
+
+/// A shallow preview keeps public page lists and status tables readable even
+/// when a value contains cycles, large strings, or user-defined metamethods.
+String _displayTable(LuaState lua, int index) {
+  final table = lua.absIndex(index);
+  final top = lua.getTop();
+  final entries = <String>[];
+  String field(int index) {
+    if (lua.isTable(index)) return '{…}';
+    final value = _display(lua, index);
+    if (lua.type(index) != LuaType.luaString) return value;
+    return jsonEncode(
+      value.length > 256 ? '${value.substring(0, 256)}…' : value,
+    );
+  }
+
+  try {
+    lua.pushNil();
+    while (lua.next(table)) {
+      if (entries.length == 24) {
+        entries.add('…');
+        break;
+      }
+      final value = field(-1);
+      final sequential =
+          lua.isInteger(-2) && lua.toInteger(-2) == entries.length + 1;
+      entries.add(sequential ? value : '[${field(-2)}] = $value');
+      lua.pop(1);
+    }
+  } finally {
+    lua.setTop(top);
+  }
+  return '{${entries.join(', ')}}';
+}

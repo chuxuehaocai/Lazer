@@ -22,8 +22,11 @@ import '../data/models.dart';
 import '../downloads/download_dialog.dart';
 import '../gateway/music_models.dart';
 import '../l10n/app_localizations.dart';
+import '../ui/chart_page.dart' show chartPlaybackOrder;
 import '../ui/login.dart';
 import '../ui/pages.dart';
+import '../ui/search_page.dart'
+    show CatalogSearchSession, SearchCategory, SearchSourcePicker;
 import '../ui/home_pages.dart'
     show dailyRecommendationsPlaylist, LocalRecentHome;
 import '../local/local_music_page.dart';
@@ -35,6 +38,8 @@ import '../theme/shape_scale.dart';
 import '../widgets/apple_ui.dart';
 import '../widgets/interaction_feedback.dart';
 import '../widgets/cover_transition.dart';
+import '../widgets/current_track_indicator.dart';
+import '../widgets/playlist_picker_dialog.dart';
 import '../widgets/track_batch_bar.dart';
 import '../widgets/song_comments_view.dart';
 import 'large_screen_widgets.dart';
@@ -213,15 +218,19 @@ class _LargeScreenHomePageState extends State<LargeScreenHomePage>
     }
     if (feed == null) {
       final String? error = _state.homeError;
-      return LargeScreenNotice(
-        message: error ?? '正在加载曲库…',
-        action: error == null
-            ? null
-            : LargeScreenPrimaryButton(
-                label: '重试',
-                icon: Icons.refresh_rounded,
-                onTap: () => unawaited(_state.refreshHome(force: true)),
-              ),
+      return LocalRecentHome(
+        state: _state,
+        onPlayTrack: widget.actions.onPlayTracks,
+        catalogNotice: LargeScreenNotice(
+          message: error ?? '正在加载曲库…',
+          action: error == null
+              ? null
+              : LargeScreenPrimaryButton(
+                  label: '重试',
+                  icon: Icons.refresh_rounded,
+                  onTap: () => unawaited(_state.refreshHome(force: true)),
+                ),
+        ),
       );
     }
     final double width = MediaQuery.sizeOf(context).width;
@@ -606,7 +615,7 @@ class _LargeScreenLibraryPageState extends State<LargeScreenLibraryPage>
     with BuildSafeState<LargeScreenLibraryPage> {
   late LargeScreenLibraryFilter _filter = widget.initialFilter;
   AppState? _cachedState;
-  UserCollections? _cachedCollections;
+  List<Playlist>? _cachedLibraryPlaylists;
   HomeFeed? _cachedHome;
   List<Playlist> _cachedMine = const <Playlist>[];
   List<Playlist> _cachedPlaylists = const <Playlist>[];
@@ -635,21 +644,17 @@ class _LargeScreenLibraryPageState extends State<LargeScreenLibraryPage>
 
   void _refreshDerivedData() {
     final AppState state = widget.state;
-    final UserCollections collections = state.collections;
+    final mine = state.libraryPlaylists;
     final HomeFeed? home = state.home;
     if (identical(_cachedState, state) &&
-        identical(_cachedCollections, collections) &&
+        identical(_cachedLibraryPlaylists, mine) &&
         identical(_cachedHome, home)) {
       return;
     }
     _cachedState = state;
-    _cachedCollections = collections;
+    _cachedLibraryPlaylists = mine;
     _cachedHome = home;
-    _cachedMine = _uniquePlaylists(<Playlist>[
-      if (collections.liked != null) collections.liked!,
-      ...collections.created,
-      ...collections.subscribed,
-    ]);
+    _cachedMine = _uniquePlaylists(mine);
     _cachedPlaylists = _uniquePlaylists(<Playlist>[
       ..._cachedMine,
       ...?home?.playlists,
@@ -696,6 +701,8 @@ class _LargeScreenLibraryPageState extends State<LargeScreenLibraryPage>
             onSelect: (LargeScreenLibraryFilter value) =>
                 setState(() => _filter = value),
             onLocalMusic: widget.actions.onOpenLocalMusic,
+            onCreatePlaylist: () =>
+                unawaited(showCreatePlaylistDialog(context, widget.state)),
             onNetworkSources: widget.actions.onOpenNetworkSources,
             onLikes: widget.actions.onOpenLikes,
             onSavedAlbums: widget.actions.onOpenSavedAlbums,
@@ -708,6 +715,7 @@ class _LargeScreenLibraryPageState extends State<LargeScreenLibraryPage>
           child: Padding(
             padding: EdgeInsets.fromLTRB(10, 16, 0, 0),
             child: _LibraryPane(
+              state: widget.state,
               filter: _filter,
               playlists: _cachedPlaylists,
               artists: artists,
@@ -729,6 +737,7 @@ class _LibraryRail extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.onLocalMusic,
+    required this.onCreatePlaylist,
     required this.onLikes,
     this.onNetworkSources,
     required this.onSavedAlbums,
@@ -738,6 +747,7 @@ class _LibraryRail extends StatelessWidget {
   final LargeScreenLibraryFilter selected;
   final ValueChanged<LargeScreenLibraryFilter> onSelect;
   final VoidCallback onLocalMusic;
+  final VoidCallback onCreatePlaylist;
   final VoidCallback? onNetworkSources;
   final VoidCallback onLikes;
   final VoidCallback onSavedAlbums;
@@ -773,6 +783,11 @@ class _LibraryRail extends StatelessWidget {
           const SizedBox(height: 26),
           _RailLabel(label: '更多'),
           const SizedBox(height: 10),
+          _RailButton(
+            label: '创建歌单',
+            icon: Icons.playlist_add_rounded,
+            onTap: onCreatePlaylist,
+          ),
           _RailButton(
             label: '本地音乐',
             icon: Icons.folder_rounded,
@@ -869,7 +884,9 @@ class _RailButtonState extends State<_RailButton>
                 : _focused
                 ? apple.fill
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(12 * AppleShape.scaleOf(context)),
+            borderRadius: BorderRadius.circular(
+              12 * AppleShape.scaleOf(context),
+            ),
           ),
           child: Row(
             children: <Widget>[
@@ -907,6 +924,7 @@ class _RailButtonState extends State<_RailButton>
 
 class _LibraryPane extends StatelessWidget {
   const _LibraryPane({
+    required this.state,
     required this.filter,
     required this.playlists,
     required this.artists,
@@ -917,6 +935,7 @@ class _LibraryPane extends StatelessWidget {
     required this.totalListenTime,
   });
 
+  final AppState state;
   final LargeScreenLibraryFilter filter;
   final List<Playlist> playlists;
   final List<ArtistRef> artists;
@@ -966,6 +985,7 @@ class _LibraryPane extends StatelessWidget {
         if (songs.isEmpty) {
           return const LargeScreenNotice(message: '还没有最近播放记录');
         }
+        final indicatorAt = CurrentTrackIndicator.forList(state, songs);
         return ListView.builder(
           key: const PageStorageKey<String>('large-screen-library-songs'),
           padding: const EdgeInsets.fromLTRB(
@@ -985,6 +1005,7 @@ class _LibraryPane extends StatelessWidget {
               artist: track.artist,
               imageUrl: track.coverUrl,
               duration: track.duration,
+              currentIndicator: indicatorAt(index),
               trailing: plays == null
                   ? null
                   : Text(
@@ -1219,6 +1240,10 @@ class _LargeScreenCollectionPageState extends State<LargeScreenCollectionPage>
       _selected.clear();
       _note = null;
       unawaited(_load());
+    } else {
+      _tracks = widget.state.catalog.devicePlaylists.loadedTracks(
+        widget.playlist.id,
+      ) ?? _tracks;
     }
   }
 
@@ -1260,6 +1285,10 @@ class _LargeScreenCollectionPageState extends State<LargeScreenCollectionPage>
   @override
   Widget build(BuildContext context) {
     final List<Track>? tracks = _tracks;
+    final indicatorAt = CurrentTrackIndicator.forList(
+      widget.state,
+      tracks ?? const [],
+    );
     final double inset = LargeScreenMetrics.pageInset(
       MediaQuery.sizeOf(context).width,
     );
@@ -1371,8 +1400,7 @@ class _LargeScreenCollectionPageState extends State<LargeScreenCollectionPage>
                       artist: track.artist,
                       imageUrl: track.coverUrl,
                       duration: track.duration,
-                      current: widget.state.current?.id == track.id,
-                      playing: widget.state.playing,
+                      currentIndicator: indicatorAt(index),
                       selectionMode: _selecting,
                       selected: _selected.contains(track.id),
                       onLongPress: () => setState(() {
@@ -1550,6 +1578,7 @@ class _LargeScreenArtistPageState extends State<LargeScreenArtistPage>
   Widget build(BuildContext context) {
     final ArtistRef artist = _details?.artist ?? widget.artist;
     final List<Track> tracks = _details?.tracks ?? const <Track>[];
+    final indicatorAt = CurrentTrackIndicator.forList(widget.state, tracks);
     final double width = MediaQuery.sizeOf(context).width;
     final double inset = LargeScreenMetrics.pageInset(width);
     final double artWidth = LargeScreenMetrics.artworkCardWidth(width);
@@ -1638,8 +1667,7 @@ class _LargeScreenArtistPageState extends State<LargeScreenArtistPage>
                   artist: tracks[i].artist,
                   imageUrl: tracks[i].coverUrl,
                   duration: tracks[i].duration,
-                  current: widget.state.current?.id == tracks[i].id,
-                  playing: widget.state.playing,
+                  currentIndicator: indicatorAt(i),
                   onTap: () => widget.state.playQueue(tracks, startIndex: i),
                 ),
             ],
@@ -1773,10 +1801,8 @@ class _LargeScreenChartPageState extends State<LargeScreenChartPage>
     final double inset = LargeScreenMetrics.pageInset(
       MediaQuery.sizeOf(context).width,
     );
-    final List<Track> playable = <Track>[
-      for (final ChartEntry entry in _chart.entries)
-        if (entry.track != null) entry.track!,
-    ];
+    final entries = _chart.entries;
+    final (playable, slots) = chartPlaybackOrder(entries);
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -1845,57 +1871,69 @@ class _LargeScreenChartPageState extends State<LargeScreenChartPage>
             ),
             SliverPadding(
               padding: EdgeInsets.symmetric(horizontal: inset),
-              sliver: SliverList.builder(
-                itemCount: _chart.entries.length,
-                itemBuilder: (BuildContext context, int index) {
-                  final ChartEntry entry = _chart.entries[index];
-                  final Track? track = entry.track;
-                  final String trend = entry.changeLabel ?? '';
-                  return LargeScreenTrackRow(
-                    index: entry.rank > 0 ? entry.rank - 1 : index,
-                    title: entry.title,
-                    artist: entry.artist,
-                    imageUrl: entry.coverUrl ?? track?.coverUrl,
-                    current:
-                        track != null && widget.state.current?.id == track.id,
-                    playing: widget.state.playing,
-                    selectionMode: _selecting,
-                    selected: track != null && _selected.contains(track.id),
-                    onLongPress: track == null
-                        ? null
-                        : () => setState(() {
-                            _selecting = true;
-                            _selected.add(track.id);
-                          }),
-                    trailing: trend.isEmpty
-                        ? null
-                        : Text(
-                            trend,
-                            style: LargeScreenType.rowMeta(context).copyWith(
-                              fontSize: 14,
-                              color: trend.startsWith('+')
-                                  ? AppleColors.systemGreen
-                                  : trend.startsWith('-')
-                                  ? AppleColors.systemRed
-                                  : null,
-                            ),
-                          ),
-                    onTap: track == null
-                        ? null
-                        : () {
-                            if (_selecting) {
-                              setState(() {
-                                if (!_selected.add(track.id)) {
-                                  _selected.remove(track.id);
+              sliver: ListenableBuilder(
+                listenable: widget.state,
+                builder: (context, _) {
+                  final indicatorAt = CurrentTrackIndicator.forList(
+                    widget.state,
+                    playable,
+                  );
+                  return SliverList.builder(
+                    itemCount: entries.length,
+                    itemBuilder: (BuildContext context, int index) {
+                      final ChartEntry entry = entries[index];
+                      final Track? track = entry.track;
+                      final slot = slots[index];
+                      final String trend = entry.changeLabel ?? '';
+                      return LargeScreenTrackRow(
+                        index: index,
+                        rank: entry.rank > 0 ? entry.rank : index + 1,
+                        title: entry.title,
+                        artist: entry.artist,
+                        imageUrl: entry.coverUrl ?? track?.coverUrl,
+                        currentIndicator: slot == null
+                            ? null
+                            : indicatorAt(slot),
+                        selectionMode: _selecting,
+                        selected: track != null && _selected.contains(track.id),
+                        onLongPress: track == null
+                            ? null
+                            : () => setState(() {
+                                _selecting = true;
+                                _selected.add(track.id);
+                              }),
+                        trailing: trend.isEmpty
+                            ? null
+                            : Text(
+                                trend,
+                                style: LargeScreenType.rowMeta(context)
+                                    .copyWith(
+                                      fontSize: 14,
+                                      color: trend.startsWith('+')
+                                          ? AppleColors.systemGreen
+                                          : trend.startsWith('-')
+                                          ? AppleColors.systemRed
+                                          : null,
+                                    ),
+                              ),
+                        onTap: track == null || slot == null
+                            ? null
+                            : () {
+                                if (_selecting) {
+                                  setState(() {
+                                    if (!_selected.add(track.id)) {
+                                      _selected.remove(track.id);
+                                    }
+                                  });
+                                } else {
+                                  widget.state.playQueue(
+                                    playable,
+                                    startIndex: slot,
+                                  );
                                 }
-                              });
-                            } else {
-                              widget.state.playQueue(
-                                playable,
-                                startIndex: playable.indexOf(track),
-                              );
-                            }
-                          },
+                              },
+                      );
+                    },
                   );
                 },
               ),
@@ -1954,17 +1992,6 @@ class _LargeScreenChartPageState extends State<LargeScreenChartPage>
 // 搜索
 // ---------------------------------------------------------------------------
 
-enum _SearchKind { songs, albums, artists, playlists }
-
-extension _SearchKindLabels on _SearchKind {
-  String get label => switch (this) {
-    _SearchKind.songs => '歌曲',
-    _SearchKind.albums => '专辑',
-    _SearchKind.artists => '歌手',
-    _SearchKind.playlists => '歌单',
-  };
-}
-
 class LargeScreenSearchPage extends StatefulWidget {
   const LargeScreenSearchPage({
     super.key,
@@ -1982,135 +2009,28 @@ class LargeScreenSearchPage extends StatefulWidget {
 class _LargeScreenSearchPageState extends State<LargeScreenSearchPage>
     with BuildSafeState<LargeScreenSearchPage> {
   final TextEditingController _controller = TextEditingController();
-  SearchResults _results = SearchResults.empty;
-  _SearchKind _kind = _SearchKind.songs;
-  bool _searching = false;
-  String? _error;
-  String _query = '';
-
-  /// Clearing, submitting another query, or changing providers invalidates
-  /// pending results. Typing alone remains a draft until Enter is pressed.
-  int _request = 0;
-  late String _sourceKey;
+  late final CatalogSearchSession _session;
 
   @override
   void initState() {
     super.initState();
-    _sourceKey = widget.state.activeContentKey;
-    widget.state.addListener(_sourceChanged);
+    _session = CatalogSearchSession(widget.state)..addListener(_searchChanged);
   }
 
-  void _sourceChanged() {
-    if (!mounted || _sourceKey == widget.state.activeContentKey) return;
-    _resetSource();
-  }
-
-  void _resetSource() {
-    _sourceKey = widget.state.activeContentKey;
-    _request++;
-    _results = SearchResults.empty;
-    _error = null;
-    _searching = false;
-    if (widget.state.isLocalPlayback) _kind = _SearchKind.songs;
-    if (_query.isNotEmpty) {
-      unawaited(_search(_query));
-    } else {
-      setState(() {});
-    }
-  }
+  void _searchChanged() => setState(() {});
 
   @override
   void didUpdateWidget(covariant LargeScreenSearchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.state != widget.state) {
-      oldWidget.state.removeListener(_sourceChanged);
-      widget.state.addListener(_sourceChanged);
-      _resetSource();
-    } else {
-      _sourceChanged();
-    }
+    _session.updateState(widget.state);
   }
 
   @override
   void dispose() {
-    widget.state.removeListener(_sourceChanged);
+    _session.dispose();
     _controller.dispose();
     super.dispose();
   }
-
-  void _onChanged(String value) {
-    // As on the phone page, typing edits a draft. Keep the committed query's
-    // pending result until Enter submits a replacement or the field is cleared.
-    if (value.trim().isNotEmpty) return;
-    _request++;
-    setState(() {
-      _searching = false;
-      _query = '';
-      _results = SearchResults.empty;
-      _error = null;
-    });
-  }
-
-  void _submit(String value) {
-    final String query = value.trim();
-    if (query.isEmpty) {
-      _onChanged('');
-      return;
-    }
-    if (_searching && query == _query) return;
-    setState(() => _query = query);
-    unawaited(_search(query));
-  }
-
-  Future<void> _search(String query) async {
-    final int request = ++_request;
-    final owner = widget.state;
-    final source = owner.activeContentKey;
-    setState(() {
-      _searching = true;
-      _error = null;
-    });
-    try {
-      final SearchResults results = await owner.search(query);
-      if (!mounted ||
-          request != _request ||
-          owner != widget.state ||
-          source != owner.activeContentKey) {
-        return;
-      }
-      setState(() {
-        _results = results;
-        _searching = false;
-        if (owner.isLocalPlayback) {
-          _kind = _SearchKind.songs;
-        } else if (_count(results, _kind) == 0) {
-          _kind =
-              _SearchKind.values
-                  .where((kind) => _count(results, kind) > 0)
-                  .firstOrNull ??
-              _SearchKind.songs;
-        }
-      });
-    } catch (_) {
-      if (!mounted ||
-          request != _request ||
-          owner != widget.state ||
-          source != owner.activeContentKey) {
-        return;
-      }
-      setState(() {
-        _error = '搜索失败，请检查网络后重试。';
-        _searching = false;
-      });
-    }
-  }
-
-  int _count(SearchResults results, _SearchKind kind) => switch (kind) {
-    _SearchKind.songs => results.tracks.length,
-    _SearchKind.albums => results.albums.length,
-    _SearchKind.artists => results.artists.length,
-    _SearchKind.playlists => results.playlists.length,
-  };
 
   @override
   Widget build(BuildContext context) {
@@ -2129,13 +2049,13 @@ class _LargeScreenSearchPageState extends State<LargeScreenSearchPage>
             padding: EdgeInsets.fromLTRB(inset, 14, inset, 14),
             child: AppleSearchField(
               controller: _controller,
-              onChanged: _onChanged,
-              onSubmitted: _submit,
-              hintText: '搜索歌曲、歌手或歌单',
+              onChanged: _session.draftChanged,
+              onSubmitted: _session.submit,
+              hintText: _session.isLocal ? '搜索本地音乐' : '搜索歌曲、歌手或歌单',
               height: 68,
               onClear: () {
                 _controller.clear();
-                _onChanged('');
+                _session.submit('');
               },
             ),
           ),
@@ -2145,12 +2065,15 @@ class _LargeScreenSearchPageState extends State<LargeScreenSearchPage>
               spacing: 10,
               runSpacing: 10,
               children: <Widget>[
-                for (final _SearchKind kind in _SearchKind.values)
-                  LargeScreenChoiceChip(
-                    label: kind.label,
-                    selected: kind == _kind,
-                    onTap: () => setState(() => _kind = kind),
-                  ),
+                if (_session.sources.length > 1)
+                  SearchSourcePicker(session: _session),
+                if (!_session.isLocal && _session.sources.isNotEmpty)
+                  for (final kind in SearchCategory.values)
+                    LargeScreenChoiceChip(
+                      label: kind.label,
+                      selected: kind == _session.category,
+                      onTap: () => _session.selectCategory(kind),
+                    ),
               ],
             ),
           ),
@@ -2162,33 +2085,39 @@ class _LargeScreenSearchPageState extends State<LargeScreenSearchPage>
   }
 
   Widget _body() {
-    if (_error != null) {
+    if (_session.sources.isEmpty) {
+      return const LargeScreenNotice(message: '暂无可用的搜索源。');
+    }
+    if (_session.error != null) {
       return LargeScreenNotice(
-        message: _error!,
+        message: _session.error!,
         action: LargeScreenPrimaryButton(
           label: '重试',
           icon: Icons.refresh_rounded,
-          onTap: () => unawaited(_search(_query)),
+          onTap: () => _session.submit(_session.query),
         ),
       );
     }
-    if (_query.isEmpty) {
-      return const LargeScreenNotice(
-        message: '搜索歌曲、歌手或歌单',
+    if (_session.query.isEmpty) {
+      return LargeScreenNotice(
+        message: _session.isLocal ? '搜索本地歌曲、歌手或专辑。' : '搜索歌曲、歌手或歌单',
         icon: Icons.search_rounded,
       );
     }
-    if (_searching) {
+    if (_session.loading) {
       return const Center(child: CircularProgressIndicator());
     }
+    final results = _session.results ?? SearchResults.empty;
     final double inset = LargeScreenMetrics.pageInset(
       MediaQuery.sizeOf(context).width,
     );
-    switch (_kind) {
-      case _SearchKind.songs:
-        if (_results.tracks.isEmpty) {
+    switch (_session.category) {
+      case SearchCategory.songs:
+        final tracks = results.tracks;
+        if (tracks.isEmpty) {
           return const LargeScreenNotice(message: '暂无歌曲');
         }
+        final indicatorAt = CurrentTrackIndicator.forList(widget.state, tracks);
         return ListView.builder(
           padding: EdgeInsets.fromLTRB(
             inset - 8,
@@ -2196,29 +2125,29 @@ class _LargeScreenSearchPageState extends State<LargeScreenSearchPage>
             inset,
             LargeScreenMetrics.pageBottomInset,
           ),
-          itemCount: _results.tracks.length,
+          itemCount: tracks.length,
           scrollCacheExtent: const ScrollCacheExtent.pixels(1400),
           itemBuilder: (BuildContext context, int index) {
-            final Track track = _results.tracks[index];
+            final Track track = tracks[index];
             return LargeScreenTrackRow(
               index: index,
               title: track.title,
               artist: track.artist,
               imageUrl: track.coverUrl,
               duration: track.duration,
-              onTap: () =>
-                  widget.state.playQueue(_results.tracks, startIndex: index),
+              currentIndicator: indicatorAt(index),
+              onTap: () => widget.state.playQueue(tracks, startIndex: index),
             );
           },
         );
-      case _SearchKind.albums:
-        if (_results.albums.isEmpty) {
+      case SearchCategory.albums:
+        if (results.albums.isEmpty) {
           return const LargeScreenNotice(message: '暂无专辑');
         }
         return _SearchGrid(
-          itemCount: _results.albums.length,
+          itemCount: results.albums.length,
           builder: (BuildContext context, int index, double cell) {
-            final Album album = _results.albums[index];
+            final Album album = results.albums[index];
             return LargeScreenMediaCard(
               width: cell,
               title: album.title,
@@ -2231,17 +2160,17 @@ class _LargeScreenSearchPageState extends State<LargeScreenSearchPage>
             );
           },
         );
-      case _SearchKind.artists:
-        if (_results.artists.isEmpty) {
+      case SearchCategory.artists:
+        if (results.artists.isEmpty) {
           return const LargeScreenNotice(
             message: '还没有歌手资料',
             icon: Icons.person_rounded,
           );
         }
         return _SearchGrid(
-          itemCount: _results.artists.length,
+          itemCount: results.artists.length,
           builder: (BuildContext context, int index, double cell) {
-            final ArtistRef artist = _results.artists[index];
+            final ArtistRef artist = results.artists[index];
             return LargeScreenMediaCard(
               width: cell,
               title: artist.name,
@@ -2253,14 +2182,14 @@ class _LargeScreenSearchPageState extends State<LargeScreenSearchPage>
             );
           },
         );
-      case _SearchKind.playlists:
-        if (_results.playlists.isEmpty) {
+      case SearchCategory.playlists:
+        if (results.playlists.isEmpty) {
           return const LargeScreenNotice(message: '暂无歌单');
         }
         return _SearchGrid(
-          itemCount: _results.playlists.length,
+          itemCount: results.playlists.length,
           builder: (BuildContext context, int index, double cell) {
-            final Playlist playlist = _results.playlists[index];
+            final Playlist playlist = results.playlists[index];
             return LargeScreenMediaCard(
               width: cell,
               title: playlist.name,

@@ -14,12 +14,15 @@ import 'package:lua_dardo_plus/lua.dart';
 import 'package:pointycastle/export.dart' as pc;
 
 import 'plugin_manifest.dart';
+import 'plugin_runtime.dart';
 import 'drm_host_api.dart';
 import 'plugin_colors.dart';
 import 'plugin_event_scheduler.dart';
 import 'plugin_data_access.dart' show pluginFrontendLua;
 import 'plugin_socket_inbox.dart';
 import 'lua_console_evaluator.dart';
+import 'lua_host_pages.dart';
+import 'plugin_page_navigation.dart';
 import 'lua_vm_probe.dart';
 import 'web_plugin_http_proxy.dart';
 import '../diagnostics/app_log.dart';
@@ -36,7 +39,7 @@ const _pluginFilesMaxEntries = 2048;
 /// storage is used for the small host storage contract; network calls go through
 /// the same-origin `/api/plugin-http` function so plugins do not need CORS
 /// access to a music service.
-class LuaPluginRuntime {
+class LuaPluginRuntime implements PluginRuntime {
   LuaPluginRuntime({
     required this.manifest,
     required this.sources,
@@ -56,6 +59,7 @@ class LuaPluginRuntime {
     this.onPlayerMenuItemAdded,
     this.onPageAdded,
     this.onPageEdited,
+    this.pageNavigation,
     this.onPlayerControl,
     this.onColors,
     this.onLog,
@@ -87,6 +91,7 @@ class LuaPluginRuntime {
   onPlayerMenuItemAdded;
   final Future<Object?> Function(Map<String, dynamic> spec)? onPageAdded;
   final Future<Object?> Function(Map<String, dynamic> spec)? onPageEdited;
+  final PluginPageNavigation? Function()? pageNavigation;
   final Future<Object?> Function(Map<String, dynamic> spec)? onPlayerControl;
 
   /// Reads or applies the app's accent palette for this plugin.
@@ -117,6 +122,7 @@ class LuaPluginRuntime {
   bool get acceptsCalls => !_closed;
   int sessionRevision = 0;
 
+  @override
   Future<void> start() => _starting ??= _start();
 
   void updateProxy({required ProxyMode mode, String? endpoint}) {}
@@ -175,6 +181,8 @@ class LuaPluginRuntime {
             onPageEdited == null
                 ? throw const FormatException('Plugin pages are unavailable')
                 : await onPageEdited!(spec),
+          'pageNavigation' =>
+            await dispatchLuaPageNavigation(pageNavigation?.call(), spec),
           'playerControl' =>
             onPlayerControl == null
                 ? throw const FormatException('Player control is unavailable')
@@ -193,6 +201,7 @@ class LuaPluginRuntime {
     AppLog.shared.event('lua', 'started', {'plugin': manifest.id});
   }
 
+  @override
   Future<Object?> invoke(
     String operation, [
     Map<String, dynamic> args = const {},
@@ -256,8 +265,10 @@ class LuaPluginRuntime {
   ///
   /// The native implementation waits for its isolate to release the listen
   /// ports; the browser build has nothing to release, so this is immediate.
+  @override
   Future<void> get settled => Future<void>.value();
 
+  @override
   Future<void> shutdown() async {
     close();
   }
@@ -282,6 +293,7 @@ class LuaPluginRuntime {
     );
   }
 
+  @override
   void close() {
     if (_closed) return;
     sessionRevision++;
@@ -814,6 +826,11 @@ class _WebPluginHost {
     )) {
       throw const FormatException('Bootstrap failed');
     }
+    installLuaHostPages(
+      lua,
+      navigationAllowed: manifest.navigation,
+      uiExtensions: uiExtensions,
+    );
     await requireAsyncHostCalls(lua);
     final source = sources[manifest.entry];
     if (source == null || lua.loadString(source) != ThreadStatus.luaOk) {
@@ -882,6 +899,7 @@ class _WebPluginHost {
       'storage': manifest.storage,
       'filesystem': manifest.filesystem,
       'appearance': manifest.appearance,
+      'navigation': manifest.navigation,
     },
     'features': [
       'http',
@@ -900,6 +918,7 @@ class _WebPluginHost {
       'sleep',
       'pages',
       'page_edit',
+      'page_navigation',
       'timer',
       'filesystem',
       'appearance',

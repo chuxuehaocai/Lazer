@@ -1,9 +1,12 @@
 // i18n:data — console messages are translated by the console view.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../plugins/lua_console_evaluator.dart';
 import '../plugins/lua_plugin_runtime.dart';
+import '../plugins/plugin_data_access.dart';
 import '../plugins/plugin_manifest.dart';
 import '../state/app_state.dart';
 import 'app_log.dart';
@@ -37,7 +40,7 @@ class DeveloperConsole extends ChangeNotifier {
 /logs [text] — 查看最近日志，可按文本筛选
 /clear — 清空控制台
 /reset — 重置 Lua 会话
-Lua: 1 + 2 · print("hello") · x = 42 · return x''';
+Lua: 1 + 2 · pages.list() · pages.page_push(pages.oobe) · x = 42 · return x''';
 
   void _append(String text, {bool input = false, bool error = false}) {
     if (_disposed) return;
@@ -94,10 +97,15 @@ Lua: 1 + 2 · print("hello") · x = 42 · return x''';
         AppLog.shared.event('console', 'failed', {
           'elapsed_ms': clock.elapsedMilliseconds,
         });
-        // Discard a failed VM so a timeout or a damaged stack cannot poison
-        // subsequent commands. The transcript remains available for inspection.
-        _runtime?.close();
-        _runtime = null;
+        // Ordinary Lua and command errors leave the session's globals intact.
+        if (error is TimeoutException ||
+            error is LuaInstructionBudgetException ||
+            (error is PluginException &&
+                error.code == PluginException.timeoutCode) ||
+            _runtime?.acceptsCalls == false) {
+          _runtime?.close();
+          _runtime = null;
+        }
       }
     } finally {
       if (!_disposed && generation == _generation) {
@@ -107,21 +115,51 @@ Lua: 1 + 2 · print("hello") · x = 42 · return x''';
     }
   }
 
-  LuaPluginRuntime _newRuntime() => LuaPluginRuntime(
-    manifest: PluginManifest.fromJson({
+  LuaPluginRuntime _newRuntime() {
+    final manifest = PluginManifest.fromJson({
       'id': 'lazer.console',
       'name': 'Developer Console',
       'version': '1.0.0',
       'apiVersion': 1,
       'provider': 'console',
-    }),
-    sources: const {
-      'main.lua': 'host = nil; coroutine = nil; return {call=function() end}',
-    },
-    dataDirectory: '',
-    timeout: const Duration(seconds: 3),
-    instructionLimit: state.luaVmInstructionLimit,
-  );
+      'permissions': {'navigation': true},
+    });
+    final access = PluginDataAccess(manifest);
+    late final LuaPluginRuntime runtime;
+    bool active() =>
+        !_disposed &&
+        state.developerConsoleEnabled &&
+        identical(_runtime, runtime);
+    runtime = LuaPluginRuntime(
+      manifest: manifest,
+      sources: const {
+        'main.lua': '''
+coroutine = nil
+for name, binding in pairs(host) do
+  if _G[name] == nil then _G[name] = binding end
+end
+return {call = function() end}
+''',
+      },
+      dataDirectory: '',
+      pageNavigation: () =>
+          active() ? state.pluginManager.pageNavigation : null,
+      onPlayerControl: (spec) => access.dispatch(
+        spec,
+        prompt: (_) async => false,
+        persist: () async {},
+        isActive: active,
+        backend: (request) async =>
+            state.pluginManager.onPlayerControl?.call(request),
+      ),
+      onLog: (record) {
+        if (active()) AppLog.shared.event('lua.console', 'log', record);
+      },
+      timeout: const Duration(seconds: 3),
+      instructionLimit: state.luaVmInstructionLimit,
+    );
+    return runtime;
+  }
 
   Future<String> _command(String source) async {
     final parts = source.split(RegExp(r'\s+'));

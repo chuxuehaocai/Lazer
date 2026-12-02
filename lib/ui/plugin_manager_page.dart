@@ -158,7 +158,7 @@ class _PluginManagerViewState extends State<PluginManagerView>
                     Expanded(
                       child: Text(
                         context.tr(
-                          '插件以 ZIP 导入。每个插件运行在独立的 Lua 沙箱中，只能访问清单声明的网络域名、存储和文件沙箱。',
+                          '插件以 ZIP 导入，可用 Lua 或 WebAssembly 编写。每个插件运行在独立沙箱中，只能访问清单声明的网络域名、存储和文件沙箱。',
                         ),
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
@@ -236,6 +236,9 @@ class _PluginRow extends StatelessWidget {
     if (plugin.manifest.appearance) {
       parts.add(context.tr('可更改界面配色'));
     }
+    if (plugin.manifest.navigation) {
+      parts.add(context.tr('页面导航'));
+    }
     if (parts.isEmpty) {
       return context.tr('无需特殊权限');
     }
@@ -272,7 +275,7 @@ class _PluginRow extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '${_pluginKind(plugin)} · v${plugin.manifest.version}${plugin.error == null ? '' : ' · ${plugin.error}'}',
+                  '${_pluginKind(plugin)} · ${_runtimeLabel(plugin.manifest)} · v${plugin.manifest.version}${plugin.error == null ? '' : ' · ${plugin.error}'}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -390,6 +393,9 @@ class _PluginDetailsSheet extends StatefulWidget {
 
 /// 插件卡片副标题里的「类型」。
 ///
+/// 运行时会一并标出：`main.lua` 和 `main.wasm` 是两种不同的执行方式，
+/// 用户在更新或排查时要知道自己装的是哪一种。
+///
 /// 由清单的 `type` 决定（没写的老插件按 gateway）：theme 插件只换皮、不会被
 /// 当成音乐平台；gateway 才显示它接的平台名。
 String _pluginKind(InstalledPlugin plugin) {
@@ -407,6 +413,11 @@ String _pluginKind(InstalledPlugin plugin) {
       return '其他';
   }
 }
+
+String _runtimeLabel(PluginManifest manifest) => switch (manifest.runtime) {
+  PluginRuntimeKind.lua => 'Lua',
+  PluginRuntimeKind.wasm => 'Wasm',
+};
 
 class _PluginDetailsSheetState extends State<_PluginDetailsSheet> {
   @override
@@ -444,7 +455,7 @@ class _PluginDetailsSheetState extends State<_PluginDetailsSheet> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${manifest.id} · v${manifest.version} · ${_pluginKind(widget.plugin)}',
+                      '${manifest.id} · v${manifest.version} · ${_pluginKind(widget.plugin)} · ${_runtimeLabel(manifest)}',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: apple.secondaryLabel,
                       ),

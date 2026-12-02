@@ -5,6 +5,7 @@ import '../animation/apple_spring.dart';
 import '../data/models.dart';
 import '../l10n/app_localizations.dart';
 import '../state/ui_preferences.dart' show kCompactBreakpoint;
+import '../storage/cross_platform_playlist_store.dart';
 import '../theme/apple_design.dart';
 import '../theme/font_preferences.dart';
 import '../tv/tv_mode.dart';
@@ -16,8 +17,11 @@ import '../widgets/artwork_image.dart';
 import '../widgets/artwork_reveal.dart';
 import '../widgets/copyable_song_title.dart';
 import '../widgets/cover_transition.dart';
+import '../widgets/current_track_indicator.dart';
 import '../theme/lazer_theme.dart';
 import '../theme/shape_scale.dart';
+
+export '../widgets/current_track_indicator.dart';
 
 /// `mm:ss` for transport labels.
 String formatDuration(Duration value) {
@@ -56,6 +60,7 @@ class AppCover extends StatelessWidget {
     this.iconSize = 20,
     this.fadeIn = false,
     this.followCornerSetting = true,
+    this.currentIndicator,
   });
 
   final String? url;
@@ -64,6 +69,9 @@ class AppCover extends StatelessWidget {
   final double iconSize;
   final bool fadeIn;
   final bool followCornerSetting;
+
+  /// For song rows where the leading space is already used by artwork or rank.
+  final CurrentTrackIndicator? currentIndicator;
 
   @override
   Widget build(BuildContext context) {
@@ -135,7 +143,7 @@ class AppCover extends StatelessWidget {
           width: .5,
         ),
       ),
-      child: clipped,
+      child: currentIndicator?.overArtwork(context, clipped) ?? clipped,
     );
   }
 }
@@ -224,6 +232,8 @@ class _AppPlaylistCardState extends State<AppPlaylistCard>
         <String>[
           if (widget.playlist.trackCount > 0)
             context.tr('${widget.playlist.trackCount} 首'),
+          if (CrossPlatformPlaylistStore.owns(widget.playlist.id))
+            context.tr('跨平台歌单'),
           if (widget.playlist.description.isNotEmpty)
             widget.playlist.description,
         ].join(' · ');
@@ -347,8 +357,7 @@ class AppTrackRow extends StatefulWidget {
     required this.track,
     required this.index,
     required this.onTap,
-    this.current = false,
-    this.playing = false,
+    this.currentIndicator,
     this.onMenuRequested,
     this.onLongPress,
     this.selectionMode = false,
@@ -359,8 +368,8 @@ class AppTrackRow extends StatefulWidget {
   final Track track;
   final int index;
   final VoidCallback onTap;
-  final bool current;
-  final bool playing;
+  final CurrentTrackIndicator? currentIndicator;
+  bool get current => currentIndicator != null;
   final VoidCallback? onLongPress;
   final bool selectionMode;
   final bool selected;
@@ -471,26 +480,19 @@ class _AppTrackRowState extends State<AppTrackRow>
                               widget.selected ? '已选择' : '未选择',
                             ),
                           )
-                        : widget.current
-                        ? Icon(
-                            widget.playing
-                                ? Icons.graphic_eq_rounded
-                                : Icons.pause_rounded,
-                            size: 16,
-                            color: apple.accent,
-                          )
-                        : Text(
-                            '${widget.index + 1}',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: highlighted
-                                  ? apple.secondaryLabel
-                                  : apple.tertiaryLabel,
-                              fontFeatures: const <FontFeature>[
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
+                        : widget.currentIndicator ??
+                              Text(
+                                '${widget.index + 1}',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: highlighted
+                                      ? apple.secondaryLabel
+                                      : apple.tertiaryLabel,
+                                  fontFeatures: const <FontFeature>[
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
                   ),
                   const SizedBox(width: 8),
                   AppCover(
@@ -609,26 +611,24 @@ class AppSectionHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: <Widget>[
         Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.end,
+            spacing: 10,
             children: <Widget>[
-              Flexible(
-                child: Text(
-                  context.tr(title),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    color: apple.label,
-                    fontWeight: context.fonts.weightFor(
-                      FontCategory.title,
-                      FontWeight.w700,
-                    ),
-                    letterSpacing: -.35,
+              Text(
+                context.tr(title),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleLarge?.copyWith(
+                  color: apple.label,
+                  fontWeight: context.fonts.weightFor(
+                    FontCategory.title,
+                    FontWeight.w700,
                   ),
+                  letterSpacing: -.35,
                 ),
               ),
-              if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
-                const SizedBox(width: 10),
+              if (subtitle != null && subtitle!.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 1),
                   child: Text(
@@ -640,7 +640,6 @@ class AppSectionHeader extends StatelessWidget {
                     ),
                   ),
                 ),
-              ],
             ],
           ),
         ),
@@ -690,11 +689,15 @@ class _AppRailItemState extends State<AppRailItem>
         button: true,
         selected: widget.selected,
         child: TvFocusHighlight(
-          borderRadius: BorderRadius.circular(AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context))),
+          borderRadius: BorderRadius.circular(
+            AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context)),
+          ),
           child: InkWell(
             onTap: feedbackAction(context, widget.onTap),
             onFocusChange: (value) => setState(() => _focused = value),
-            borderRadius: BorderRadius.circular(AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context))),
+            borderRadius: BorderRadius.circular(
+              AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context)),
+            ),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 140),
               height: 38,
@@ -705,7 +708,12 @@ class _AppRailItemState extends State<AppRailItem>
                     : highlighted
                     ? apple.tertiaryFill
                     : Colors.transparent,
-                borderRadius: BorderRadius.circular(AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context))),
+                borderRadius: BorderRadius.circular(
+                  AppleShape.cardRadiusOf(
+                    context,
+                    LazerThemeTokens.of(context),
+                  ),
+                ),
                 border: Border.all(
                   color: _focused
                       ? apple.accent.withValues(alpha: .65)
@@ -781,13 +789,14 @@ class AppArtistTrackCard extends StatefulWidget {
   const AppArtistTrackCard({
     super.key,
     required this.track,
-    required this.current,
+    this.currentIndicator,
     required this.onTap,
     this.onMenuRequested,
     this.compact,
   });
   final Track track;
-  final bool current;
+  final CurrentTrackIndicator? currentIndicator;
+  bool get current => currentIndicator != null;
   final VoidCallback onTap;
   final ValueChanged<Offset>? onMenuRequested;
   final bool? compact;
@@ -845,6 +854,7 @@ class _AppArtistTrackCardState extends State<AppArtistTrackCard>
                   url: widget.track.coverUrl,
                   size: compact ? 52 : 56,
                   radius: compact ? 6 : 8,
+                  currentIndicator: widget.currentIndicator,
                 ),
                 const SizedBox(width: 10),
                 Expanded(

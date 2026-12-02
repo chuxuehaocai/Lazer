@@ -209,7 +209,12 @@ class _ArtworkLyricsLayoutState extends State<ArtworkLyricsLayout>
                   LayoutId(id: 'details', child: _chromeChild(widget.details)),
                   LayoutId(
                     id: 'transport',
-                    child: _chromeChild(widget.transport),
+                    child: _chromeChild(
+                      TickerMode(
+                        enabled: widget.controlsVisible,
+                        child: widget.transport,
+                      ),
+                    ),
                   ),
                   LayoutId(id: 'artwork', child: _chromeChild(widget.artwork)),
                 ],

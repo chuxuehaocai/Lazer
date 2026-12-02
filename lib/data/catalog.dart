@@ -9,6 +9,7 @@ import '../cache/disk_cache.dart';
 import '../cache/media_cache.dart';
 import '../gateway/gateway.dart';
 import '../lyrics/cached_lyrics_store.dart';
+import '../storage/cross_platform_playlist_store.dart';
 import '../utils/media_requests.dart';
 import 'audio_quality.dart';
 import 'billboard.dart';
@@ -113,6 +114,7 @@ class Catalog {
     connections.add(gateway ?? LocalMusicGateway());
   }
   final GatewayRegistry connections = GatewayRegistry();
+  final devicePlaylists = CrossPlatformPlaylistStore();
   late final _PlatformCatalog _platform = _PlatformCatalog(this);
   MusicGateway get activeGateway => connections.active!;
 
@@ -424,6 +426,9 @@ class Catalog {
   /// The last stored track list for [playlistId], stale or not, or null when
   /// this playlist has never been opened in the current session scope.
   Future<List<Track>?> cachedPlaylistTracks(String playlistId) {
+    if (CrossPlatformPlaylistStore.owns(playlistId)) {
+      return devicePlaylists.tracksFor(playlistId);
+    }
     if (playlistId == dailyRecommendationsPlaylistId) {
       return Future.value(
         _home?.daily.isNotEmpty == true ? _home!.daily : _home?.quick,
@@ -448,7 +453,9 @@ class Catalog {
           _decodeCollections,
         );
 
-  Future<void> invalidatePlaylist(String id) => _expire(_playlistKey(id));
+  Future<void> invalidatePlaylist(String id) => CrossPlatformPlaylistStore.owns(id)
+      ? Future.value()
+      : _expire(_playlistKey(id));
 
   Future<void> invalidateCollections(int uid) => _expire(_collectionsKey(uid));
 
@@ -546,10 +553,19 @@ class Catalog {
   }
 
   /// Search the live catalogue. Errors propagate to the search view.
-  Future<SearchResults> search(String rawQuery) async {
+  Future<SearchResults> search(String rawQuery) =>
+      searchOn(activeGateway, rawQuery);
+
+  Future<SearchResults> searchOn(MusicGateway source, String rawQuery) async {
     final query = rawQuery.trim();
     if (query.isEmpty) return SearchResults.empty;
-    return _platform.search(activeGateway, query);
+    if (!connections.connections.contains(source)) {
+      throw StateError('Music connection is unavailable.');
+    }
+    if (!source.supports(MusicCapability.search)) {
+      throw MusicUnsupportedException(source.provider.id, 'search');
+    }
+    return _platform.search(source, query);
   }
 
   Future<List<Track>> personalFmTracks() async => (await activeGateway.radio(
@@ -956,6 +972,10 @@ class Catalog {
 
   /// Reuses recent snapshots; expired snapshots remain available offline.
   Stream<List<Track>> playlistTrackPages(String playlistId) async* {
+    if (CrossPlatformPlaylistStore.owns(playlistId)) {
+      yield await devicePlaylists.tracksFor(playlistId);
+      return;
+    }
     if (playlistId == dailyRecommendationsPlaylistId) {
       final tracks = _home?.daily.isNotEmpty == true
           ? _home!.daily
@@ -979,22 +999,23 @@ class Catalog {
     );
   }
 
-  Future<List<Track>> playlistTracks(String playlistId) =>
-      playlistId == dailyRecommendationsPlaylistId
-      ? Future.value(
-          _home?.daily.isNotEmpty == true
-              ? _home!.daily
-              : _home?.quick ?? const <Track>[],
-        )
-      : _cached(
-          _playlistKey(playlistId),
-          const Duration(minutes: 10),
-          (json) => _decodeTracks(json['tracks']),
-          (tracks) => {
-            'tracks': tracks.map((track) => track.toJson()).toList(),
-          },
-          () => _platform.playlistTracks(playlistId),
-        );
+  Future<List<Track>> playlistTracks(String playlistId) {
+    if (CrossPlatformPlaylistStore.owns(playlistId)) {
+      return devicePlaylists.tracksFor(playlistId);
+    }
+    if (playlistId == dailyRecommendationsPlaylistId) {
+      return Future.value(_home?.daily.isNotEmpty == true
+          ? _home!.daily
+          : _home?.quick ?? const <Track>[]);
+    }
+    return _cached(
+      _playlistKey(playlistId),
+      const Duration(minutes: 10),
+      (json) => _decodeTracks(json['tracks']),
+      (tracks) => {'tracks': tracks.map((track) => track.toJson()).toList()},
+      () => _platform.playlistTracks(playlistId),
+    );
+  }
 
   Future<UserCollections> userCollections(int uid) =>
       platformCollections(activeGateway);

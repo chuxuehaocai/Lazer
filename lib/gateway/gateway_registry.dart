@@ -31,12 +31,12 @@ class GatewayRegistry {
     _active = key;
   }
 
-  MusicGateway resolve(MusicId id) {
-    final key =
-        '${Uri.encodeComponent(id.provider)}:${Uri.encodeComponent(id.connection)}';
-    return _connections[key] ??
-        (throw StateError('Music connection is unavailable.'));
-  }
+  MusicGateway? lookup(MusicId id) => _connections[
+    '${Uri.encodeComponent(id.provider)}:${Uri.encodeComponent(id.connection)}'
+  ];
+
+  MusicGateway resolve(MusicId id) =>
+      lookup(id) ?? (throw StateError('Music connection is unavailable.'));
 
   void remove(String key, {bool close = true}) {
     final gateway = _connections.remove(key);

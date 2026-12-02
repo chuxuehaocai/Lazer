@@ -115,8 +115,9 @@ class _AppArtistPageState extends State<AppArtistPage>
   @override
   Widget build(BuildContext context) {
     final ArtistRef artist = _details?.artist ?? widget.artist;
-    final List<Track> popular =
-        _details?.tracks.take(9).toList() ?? const <Track>[];
+    final tracks = _details?.tracks ?? const <Track>[];
+    final popular = tracks.take(9).toList();
+    final indicatorAt = CurrentTrackIndicator.forList(widget.state, tracks);
     final List<Album> fullAlbums = _albums
         .where((album) => album.releaseGroup == AlbumReleaseGroup.album)
         .toList();
@@ -141,7 +142,7 @@ class _AppArtistPageState extends State<AppArtistPage>
               albumCount: _details?.albumCount ?? 0,
               onPlay: popular.isEmpty
                   ? null
-                  : () => widget.state.playQueue(_details!.tracks),
+                  : () => widget.state.playQueue(tracks),
             ),
             if (_loading && _details == null)
               const Padding(
@@ -201,12 +202,9 @@ class _AppArtistPageState extends State<AppArtistPage>
                             width: width,
                             child: AppArtistTrackCard(
                               track: popular[i],
-                              current:
-                                  widget.state.current?.id == popular[i].id,
-                              onTap: () => widget.state.playQueue(
-                                _details!.tracks,
-                                startIndex: i,
-                              ),
+                              currentIndicator: indicatorAt(i),
+                              onTap: () =>
+                                  widget.state.playQueue(tracks, startIndex: i),
                             ),
                           ),
                       ],
@@ -359,7 +357,10 @@ class _ArtistReleaseShelf extends StatelessWidget {
               width: 160,
               child: InkWell(
                 borderRadius: BorderRadius.circular(
-                  AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context)),
+                  AppleShape.cardRadiusOf(
+                    context,
+                    LazerThemeTokens.of(context),
+                  ),
                 ),
                 onTap: feedbackAction(context, () {
                   rememberCoverTransition('playlist:${album.id}', coverKey);
@@ -565,8 +566,11 @@ class _AppArtistReleasesPageState extends State<AppArtistReleasesPage>
                           color: Colors.transparent,
                           child: InkWell(
                             borderRadius: BorderRadius.circular(
-                  AppleShape.cardRadiusOf(context, LazerThemeTokens.of(context)),
-                ),
+                              AppleShape.cardRadiusOf(
+                                context,
+                                LazerThemeTokens.of(context),
+                              ),
+                            ),
                             onTap: feedbackAction(context, () {
                               rememberCoverTransition(
                                 'playlist:${album.id}',
@@ -720,6 +724,10 @@ class _AppArtistSongsPageState extends State<AppArtistSongsPage>
   @override
   Widget build(BuildContext context) {
     final List<Track>? tracks = _tracks;
+    final indicatorAt = CurrentTrackIndicator.forList(
+      widget.state,
+      tracks ?? const [],
+    );
     final double inset = pageInset(context);
     return Center(
       child: ConstrainedBox(
@@ -773,8 +781,7 @@ class _AppArtistSongsPageState extends State<AppArtistSongsPage>
                   itemBuilder: (BuildContext context, int index) => AppTrackRow(
                     track: tracks[index],
                     index: index,
-                    current: widget.state.current?.id == tracks[index].id,
-                    playing: widget.state.playing,
+                    currentIndicator: indicatorAt(index),
                     onTap: () =>
                         widget.state.playQueue(tracks, startIndex: index),
                     onMenuRequested: (Offset position) => showTrackActions(

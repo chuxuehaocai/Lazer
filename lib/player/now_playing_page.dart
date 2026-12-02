@@ -1491,10 +1491,11 @@ class _PlaybackTransport extends StatelessWidget {
             ),
             PlayerSeekBar(state: state),
             SizedBox(height: edgeToEdge ? 0 : AppSpacing.sm),
-            // Time labels ride the tick lane so position updates never rebuild
-            // the whole page.
+            // Match the seek bar's subscription while the transport is hidden.
             AnimatedBuilder(
-              animation: state.all,
+              animation: TickerMode.valuesOf(context).enabled
+                  ? state.all
+                  : state,
               builder: (BuildContext context, _) => Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [

@@ -249,11 +249,11 @@ class _MusicPlatformState {
 
   Future<void> removeConnectionPlayback(MusicGateway owner) async {
     bool owned(Track track) {
-      if (track.localPath != null) return false;
       final id = MusicId.tryParse(track.id);
       return id != null &&
           id.provider == owner.provider.id &&
-          id.connection == owner.connectionId;
+          id.connection == owner.connectionId &&
+          !state._playableFilesById.containsKey(track.id);
     }
 
     // A sign-out can wait for a play report, a room leave or a native stop.
@@ -605,12 +605,25 @@ class _MusicPlatformState {
     } catch (_) {}
   }
 
-  Future<Playlist> createPlaylist(String name, bool privacy) async {
-    final gateway = state.catalog.activeGateway;
+  Future<Playlist> createPlaylist(
+    MusicGateway gateway,
+    String name,
+    bool privacy,
+  ) async {
+    if (gateway.user == null || !gateway.supports(MusicCapability.editPlaylists)) {
+      throw StateError('This account cannot create playlists.');
+    }
+    final namespace = gateway.cacheNamespace;
     final created = await gateway.createPlaylist(name, isPublic: !privacy);
+    gateway.remoteId(created.id, MusicEntityKind.playlist);
     final playlist = state.catalog.playlistFromMusicPlaylist(created);
-    if (identical(state.catalog.activeGateway, gateway)) {
-      await state.refreshCollections(force: true);
+    if (!state._presentationDisposed && gateway.cacheNamespace == namespace) {
+      if (identical(state.catalog.activeGateway, gateway)) {
+        await state.refreshCollections(force: true);
+      } else {
+        _collectionsByAccount.remove(namespace);
+        await state.catalog.invalidatePlatformCollections(gateway);
+      }
     }
     return playlist;
   }
@@ -619,7 +632,9 @@ class _MusicPlatformState {
     final playlist = MusicId.tryParse(playlistKey);
     final song = MusicId.tryParse(songKey);
     if (playlist == null ||
+        playlist.kind != MusicEntityKind.playlist ||
         song == null ||
+        song.kind != MusicEntityKind.song ||
         playlist.connection != song.connection ||
         playlist.provider != song.provider) {
       throw ArgumentError('歌曲和歌单必须属于同一个音乐平台账号。'); // i18n:key

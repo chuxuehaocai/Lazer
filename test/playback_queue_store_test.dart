@@ -142,7 +142,7 @@ void main() {
   test('queue snapshots restore playback intent and position', () async {
     final store = PlaybackQueueStore();
     await store.save(
-      [track('resume')],
+      [track('fixture:a:song:resume')],
       0,
       1,
       playing: true,
@@ -151,6 +151,33 @@ void main() {
     final restored = await store.load();
     expect(restored?.playing, isTrue);
     expect(restored?.position, const Duration(seconds: 42));
+  });
+
+  test('discarded rows never transfer the playback cursor to another song', () async {
+    final first = track('fixture:a:song:42');
+    final second = track('fixture:b:song:42');
+    Future<PlaybackQueueSnapshot?> restore(int selected) => PlaybackQueueStore(
+      read: () async => jsonEncode({
+        'tracks': [
+          {'id': 404},
+          first.toJson(),
+          track('fixture:b:album:42').toJson(),
+          second.toJson(),
+        ],
+        'index': selected,
+        'playing': true,
+        'positionMs': 42000,
+      }),
+    ).load();
+    final before = (await restore(1))!;
+    expect(before.tracks.map((t) => t.id), [first.id, second.id]);
+    expect(before.tracks[before.index].id, first.id);
+    expect(before.playing, isTrue);
+    expect(before.position, const Duration(seconds: 42));
+    final missing = (await restore(2))!;
+    expect(missing.tracks[missing.index].id, second.id);
+    expect(missing.playing, isFalse);
+    expect(missing.position, Duration.zero);
   });
 
   test('network, radio and podcast tracks survive a restart', () async {
@@ -187,14 +214,19 @@ void main() {
         coverSeed: 0,
         localPath: '/music/local.flac',
       );
+      final downloaded = track('fixture:a:song:10').copyWith(
+        localPath: '/music/downloaded.flac',
+      );
       final store = PlaybackQueueStore();
-      await store.save([track('10'), local], 1, 1);
+      await store.save([track('10'), local, downloaded], 1, 1);
       final snapshot = await store.load();
       expect(snapshot!.tracks.map((track) => track.id), [
         '10',
         'local:fixture',
+        downloaded.id,
       ]);
-      expect(snapshot.tracks.last.localPath, local.localPath);
+      expect(snapshot.tracks[1].localPath, local.localPath);
+      expect(snapshot.tracks.last.localPath, downloaded.localPath);
       expect(snapshot.index, 1);
     },
   );

@@ -20,7 +20,7 @@ import 'package:lazer_nextgen/widgets/song_comments_view.dart';
 import 'support/music_gateway.dart';
 
 const _track = Track(
-  id: 'fixture-song',
+  id: 'fixture:test:song:fixture-song',
   title: 'Song',
   artist: 'Artist',
   album: 'Album',
@@ -28,14 +28,26 @@ const _track = Track(
   coverSeed: 1,
 );
 const _created = Playlist(
-  id: 'created',
+  id: 'fixture:test:playlist:created',
   name: 'New playlist',
   trackIds: [],
   coverSeed: 1,
 );
 
+class _PlaylistGateway extends TestMusicGateway {
+  @override
+  Set<MusicCapability> get capabilities => {
+    ...super.capabilities,
+    MusicCapability.editPlaylists,
+    MusicCapability.favorites,
+  };
+  @override
+  MusicUser get user =>
+      MusicUser(id: id(MusicEntityKind.user, '7'), name: 'User');
+}
+
 class _State extends AppState {
-  _State() : super(catalog: Catalog(gateway: TestMusicGateway())) {
+  _State() : super(catalog: Catalog(gateway: _PlaylistGateway())) {
     collections = const UserCollections(created: [_created]);
   }
   bool authenticated = true;
@@ -268,6 +280,8 @@ void main() {
       );
       await tester.tap(find.text('新建歌单'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('下一步'));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'New playlist');
       await tester.tap(find.text('创建'));
       await tester.pumpAndSettle();
@@ -320,6 +334,8 @@ void main() {
         (context) => showAddToPlaylistDialog(context, state, track: _track),
       );
       await tester.tap(find.text('新建歌单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('下一步'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'New playlist');
       await tester.tap(find.text('创建'));
@@ -384,6 +400,8 @@ void main() {
         tester,
         (context) => showCreateCloudPlaylistDialog(context, state),
       );
+      await tester.tap(find.text('下一步'));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await tester.ensureVisible(find.text('仅自己可见'));
       await tester.tap(find.text('仅自己可见'));
@@ -404,6 +422,8 @@ void main() {
         disableAnimations: false,
       );
       await tester.tap(find.text('新建歌单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('下一步'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'New playlist');
       await tester.tap(find.text('创建'));

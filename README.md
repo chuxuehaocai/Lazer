@@ -69,10 +69,16 @@
 
 ## 写个插件
 
-Lazer 不自带流媒体网关，接哪个平台由 Lua 插件决定。写插件看
-**[lazer.naominet.dev/docs](https://lazer.naominet.dev/docs)**：清单字段、`call()` 的操作表、
-`host.*` 接口、权限模型和上架流程都在那一份里。装插件、翻别人的插件在
-[lazer.naominet.dev/plugin](https://lazer.naominet.dev/plugin)。
+Lazer 不自带流媒体网关，接哪个平台由插件决定。插件可以用 Lua 写，也可以编译成
+WebAssembly 模块：两者都通过 JSON 与宿主交换数据，WASM 通过 `lazer.host_call`
+导入使用与 Lua 相同的 `host.*` 能力与权限模型。
+
+- Lua：看 **[lazer.naominet.dev/docs](https://lazer.naominet.dev/docs)**——清单字段、`call()`
+  的操作表、`host.*` 接口、权限模型和上架流程都在那一份里。
+- Wasm：看 [docs/wasm-plugins.md](docs/wasm-plugins.md)——ABI、资源上限、生命周期和排查；
+  [示例插件](examples/wasm/example.wasm.catalog-1.0.0.zip)可以直接在插件管理里导入。
+
+装插件、翻别人的插件在 [lazer.naominet.dev/plugin](https://lazer.naominet.dev/plugin)。
 
 ## 开始折腾
 

@@ -13,6 +13,7 @@ import '../data/audio_quality.dart';
 import '../data/models.dart';
 import '../l10n/app_localizations.dart';
 import '../lyrics/lyrics_import.dart';
+import '../widgets/playlist_picker_dialog.dart';
 import '../state/app_state.dart';
 import '../theme/apple_design.dart';
 import 'download_manager.dart';
@@ -79,6 +80,7 @@ Future<void> showTrackActions(
         enabled: hasQueue,
         child: TrText('添加到队列'),
       ),
+      const PopupMenuItem<String>(value: 'playlist', child: TrText('添加到歌单')),
       const PopupMenuDivider(),
       if (downloadable)
         PopupMenuItem<String>(value: 'download', child: TrText('下载歌曲')),
@@ -100,6 +102,8 @@ Future<void> showTrackActions(
       state.queueNext(track);
     case 'enqueue':
       state.enqueueTrack(track);
+    case 'playlist':
+      await showAddToPlaylistDialog(context, state, track: track);
     case 'download':
       if (downloadable) {
         await downloadTracks(context, state, <Track>[track]);

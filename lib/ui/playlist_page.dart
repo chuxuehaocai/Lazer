@@ -12,12 +12,12 @@ import '../data/models.dart';
 import '../downloads/download_dialog.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
+import '../storage/cross_platform_playlist_store.dart';
 import '../theme/apple_design.dart';
 import '../theme/lazer_theme.dart';
 import '../tv/tv_mode.dart';
 import '../widgets/catalog_links.dart';
 import '../widgets/accessible_controls.dart';
-import '../widgets/apple_like_waves.dart';
 import '../widgets/cover_transition.dart';
 import '../widgets/track_batch_bar.dart';
 import '../widgets/window_chrome.dart';
@@ -122,7 +122,7 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
   bool _metricsDirty = true;
   // The locator asks for the playing row on every scroll frame; remembering
   // the answer keeps a long playlist from scanning its tracks each frame.
-  String? _rowIndexTrackId;
+  (String, int, int)? _rowIndexPlayback;
   int _rowIndexCache = -1;
   int _requestSerial = 0;
   bool _refreshOnResume = false;
@@ -134,7 +134,7 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_scheduleLocateRefresh);
-    widget.state.addListener(_scheduleLocateRefresh);
+    widget.state.addListener(_playbackChanged);
     unawaited(_load());
   }
 
@@ -149,8 +149,8 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
   void didUpdateWidget(covariant AppPlaylistPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.state != widget.state) {
-      oldWidget.state.removeListener(_scheduleLocateRefresh);
-      widget.state.addListener(_scheduleLocateRefresh);
+      oldWidget.state.removeListener(_playbackChanged);
+      widget.state.addListener(_playbackChanged);
     }
     if (oldWidget.state != widget.state ||
         oldWidget.playlist.id != widget.playlist.id ||
@@ -162,7 +162,7 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
       _rowTops = null;
       _rowHeights = null;
       _metricsDirty = true;
-      _rowIndexTrackId = null;
+      _rowIndexPlayback = null;
       _rowIndexCache = -1;
       _showLocate.value = false;
       unawaited(_load());
@@ -179,7 +179,7 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _scroll.removeListener(_scheduleLocateRefresh);
-    widget.state.removeListener(_scheduleLocateRefresh);
+    widget.state.removeListener(_playbackChanged);
     _showLocate.dispose();
     _scroll.dispose();
     super.dispose();
@@ -206,6 +206,13 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
     setState(() => _error = null);
     final Album? album = widget.album;
     try {
+      if (CrossPlatformPlaylistStore.owns(playlistId)) {
+        final tracks = await catalog.devicePlaylists.tracksFor(playlistId);
+        if (mounted && serial == _requestSerial) {
+          _publishTracks(tracks, immutable: true);
+        }
+        return;
+      }
       if (album == null && _tracks == null) {
         // Last session's track list paints immediately; the live request below
         // replaces it as soon as the gateway answers.
@@ -217,7 +224,7 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
           setState(() {
             _tracks = stored;
             _metricsDirty = true;
-            _rowIndexTrackId = null;
+            _rowIndexPlayback = null;
             _rowIndexCache = -1;
           });
           _scheduleLocateRefresh();
@@ -232,7 +239,7 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
           _tracks = details.tracks;
           _note = details.description;
           _metricsDirty = true;
-          _rowIndexTrackId = null;
+          _rowIndexPlayback = null;
           _rowIndexCache = -1;
         });
         _scheduleLocateRefresh();
@@ -287,12 +294,12 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
   /// A publish resets the measured row heights and the locator's cached index,
   /// so it is one step per settled list: a streaming first load still calls it
   /// per page, while a refresh calls it only once the new walk is known.
-  void _publishTracks(List<Track> tracks) {
+  void _publishTracks(List<Track> tracks, {bool immutable = false}) {
     if (!mounted) return;
     setState(() {
-      _tracks = List<Track>.unmodifiable(tracks);
+      _tracks = immutable ? tracks : List<Track>.unmodifiable(tracks);
       _metricsDirty = true;
-      _rowIndexTrackId = null;
+      _rowIndexPlayback = null;
       _rowIndexCache = -1;
     });
     _scheduleLocateRefresh();
@@ -361,17 +368,33 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
   int _currentIndex(List<Track> tracks) {
     final Track? current = widget.state.current;
     if (current == null) {
-      _rowIndexTrackId = null;
+      _rowIndexPlayback = null;
       _rowIndexCache = -1;
       return -1;
     }
-    if (_rowIndexTrackId == current.id) return _rowIndexCache;
-    final int index = tracks.indexWhere(
-      (Track track) => track.id == current.id,
+    final playback = (
+      current.id,
+      widget.state.queueIndex,
+      widget.state.queueRevision,
     );
-    _rowIndexTrackId = current.id;
-    _rowIndexCache = index;
-    return index;
+    if (_rowIndexPlayback == playback) return _rowIndexCache;
+    _rowIndexPlayback = playback;
+    _rowIndexCache = currentTrackIndex(widget.state, tracks);
+    return _rowIndexCache;
+  }
+
+  void _playbackChanged() {
+    final local = widget.state.catalog.devicePlaylists.loadedTracks(
+      widget.playlist.id,
+    );
+    if (local != null && !identical(local, _tracks)) {
+      _publishTracks(local, immutable: true);
+      return;
+    }
+    final tracks = _tracks;
+    final previous = _rowIndexCache;
+    if (tracks != null && _currentIndex(tracks) != previous) setState(() {});
+    _scheduleLocateRefresh();
   }
 
   void _scheduleLocateRefresh() {
@@ -469,6 +492,7 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
   @override
   Widget build(BuildContext context) {
     final List<Track>? tracks = _tracks;
+    final int currentIndex = tracks == null ? -1 : _currentIndex(tracks);
     final double inset = pageInset(context);
     final bool compact = MediaQuery.sizeOf(context).width < 680;
     // Floating chrome paints its capsule over this band, so the scroll-away
@@ -513,7 +537,9 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
                             ),
                           ),
                         AppPlaylistHeader(
-                          playlist: widget.playlist,
+                          playlist: widget.state.catalog.devicePlaylists
+                                  .playlist(widget.playlist.id) ??
+                              widget.playlist,
                           compact: compact,
                           artist: widget.album?.artist,
                           artistWidget: widget.album == null
@@ -541,17 +567,6 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
                                   tracks,
                                   folderName: widget.playlist.name,
                                 ),
-                          // The header's own visualizer: it follows the engine's
-                          // real PCM while this collection is playing and rests
-                          // flat otherwise, so it costs no layout height.
-                          waves: AppleLikeWaves(
-                            state: widget.state,
-                            height: 26,
-                            bandCount: compact ? 12 : 18,
-                            color: AppleSemanticColors.of(
-                              context,
-                            ).accent.withValues(alpha: .85),
-                          ),
                         ),
                         const SizedBox(height: 22),
                         if (_error != null)
@@ -588,8 +603,9 @@ class _AppPlaylistPageState extends State<AppPlaylistPage>
                         key: ValueKey<String>('playlist-row-$i'),
                         track: tracks[i],
                         index: i,
-                        current: widget.state.current?.id == tracks[i].id,
-                        playing: widget.state.playing,
+                        currentIndicator: i == currentIndex
+                            ? CurrentTrackIndicator(state: widget.state)
+                            : null,
                         selectionMode: _selecting,
                         selected: _selected.contains(tracks[i].id),
                         onLongPress: () => _selectTrack(tracks[i], enter: true),
@@ -710,20 +726,12 @@ class AppPlaylistHeader extends StatelessWidget {
     this.cover,
     this.transitionIdentity,
     this.showShuffle = true,
-    this.waves,
   });
 
   final Playlist playlist;
   final bool compact;
   final VoidCallback? onPlay;
   final VoidCallback? onDownload;
-
-  /// Decorative playback visualizer drawn under the transport row.
-  ///
-  /// Null for headers with no playing session to follow (a chart opened from
-  /// search, a widget test that only measures the controls), and null keeps the
-  /// header exactly as tall as it was before the visualizer moved here.
-  final Widget? waves;
 
   /// Starts the same list in a shuffled order. A chart header hides it because
   /// a chart's order is its meaning.
@@ -869,6 +877,8 @@ class AppPlaylistHeader extends StatelessWidget {
               <String>[
                 if (playlist.trackCount > 0)
                   context.tr('${playlist.trackCount} 首歌曲'),
+                if (CrossPlatformPlaylistStore.owns(playlist.id))
+                  context.tr('跨平台歌单'),
                 if (playlist.description.isNotEmpty) playlist.description,
               ].join(' · '),
               maxLines: 2,
@@ -930,10 +940,6 @@ class AppPlaylistHeader extends StatelessWidget {
               ),
           ],
         ),
-        // The visualizer sits below the transport row and is the only part of
-        // this column that is decorative, so it is added last and only when the
-        // caller has a playing session to follow.
-        if (waves != null) ...[const SizedBox(height: 12), waves!],
       ],
     );
     if (compact) {

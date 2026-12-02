@@ -9,7 +9,9 @@ import '../l10n/app_localizations.dart';
 import '../local/local_music_import.dart';
 import '../local/local_music_page.dart' show runLocalImport;
 import '../state/app_state.dart';
+import '../ui/search_page.dart' show CatalogSearchSession, SearchSourcePicker;
 import '../widgets/accessible_controls.dart';
+import '../widgets/current_track_indicator.dart';
 import '../widgets/plate_art.dart';
 import 'watch_shape_list.dart';
 import '../theme/shape_scale.dart';
@@ -28,10 +30,13 @@ class WatchShell extends StatefulWidget {
 class _WatchShellState extends State<WatchShell>
     with BuildSafeState<WatchShell> {
   int _tab = 0;
-  List<Track>? _openedTracks;
-  String _title = '';
-  bool _titleIsData = false;
+  // A page without its own tracks follows the live playback queue.
+  ({String title, bool titleIsData, List<Track>? tracks})? _trackPage;
   final TextEditingController _query = TextEditingController();
+  CatalogSearchSession? _searchSession;
+  bool _showSearchResults = false;
+  List<Track>? get _searchTracks =>
+      _showSearchResults ? _searchSession?.results?.tracks : null;
   final TextEditingController _phone = TextEditingController();
   final TextEditingController _captcha = TextEditingController();
   Timer? _smsTimer;
@@ -49,8 +54,15 @@ class _WatchShellState extends State<WatchShell>
   }
 
   @override
+  void didUpdateWidget(covariant WatchShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _searchSession?.updateState(state);
+  }
+
+  @override
   void dispose() {
     _request++;
+    _searchSession?.dispose();
     _query.dispose();
     _phone.dispose();
     _captcha.dispose();
@@ -59,19 +71,30 @@ class _WatchShellState extends State<WatchShell>
   }
 
   void _navigate(int tab) => setState(() {
+    if (_tab != tab) {
+      if (tab == 2) {
+        _searchSession = CatalogSearchSession(state);
+      } else if (_tab == 2) {
+        _searchSession?.dispose();
+        _searchSession = null;
+        _showSearchResults = false;
+      }
+    }
     _request++;
     _loading = false;
     _tab = tab;
-    _openedTracks = null;
+    _trackPage = null;
     _error = null;
   });
 
   void _back() {
-    if (_openedTracks != null) {
+    if (_searchTracks != null) {
+      setState(() => _showSearchResults = false);
+    } else if (_trackPage != null) {
       setState(() {
         _request++;
         _loading = false;
-        _openedTracks = null;
+        _trackPage = null;
       });
     } else {
       _navigate(0);
@@ -79,8 +102,8 @@ class _WatchShellState extends State<WatchShell>
   }
 
   void _openWatchTracks(
-    String title,
-    List<Track> tracks, {
+    String title, {
+    List<Track>? tracks,
     bool fromRequest = false,
     bool titleIsData = false,
   }) => setState(() {
@@ -89,30 +112,14 @@ class _WatchShellState extends State<WatchShell>
       _loading = false;
       _error = null;
     }
-    _openedTracks = tracks;
-    _title = title;
-    _titleIsData = titleIsData;
+    _trackPage = (title: title, titleIsData: titleIsData, tracks: tracks);
   });
 
-  Future<void> _search(String query) async {
+  void _search(String query) {
     if (query.trim().isEmpty) return;
-    final request = ++_request;
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final result = await state.search(query.trim());
-      if (!mounted || request != _request) return;
-      _openWatchTracks('搜索结果', result.tracks, fromRequest: true);
-    } catch (_) {
-      if (mounted && request == _request) {
-        setState(() => _error = '搜索失败，请重试'); // i18n:key
-      }
-    } finally {
-      if (mounted && request == _request) setState(() => _loading = false);
-    }
+    setState(() => _showSearchResults = true);
+    _searchSession!.submit(query);
   }
 
   Future<void> _openPlaylist(Playlist playlist) async {
@@ -126,7 +133,7 @@ class _WatchShellState extends State<WatchShell>
       if (!mounted || request != _request) return;
       _openWatchTracks(
         playlist.name,
-        tracks,
+        tracks: tracks,
         fromRequest: true,
         titleIsData: true,
       );
@@ -183,9 +190,9 @@ class _WatchShellState extends State<WatchShell>
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([state, state.localLibrary]),
+    listenable: Listenable.merge([state, state.localLibrary, _searchSession]),
     builder: (context, _) => PopScope(
-      canPop: _openedTracks == null && _tab == 0,
+      canPop: _trackPage == null && _tab == 0,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
@@ -211,11 +218,23 @@ class _WatchShellState extends State<WatchShell>
   );
 
   Widget _content(Size size) {
-    if (_openedTracks case final tracks?) {
-      final showLyric = _title == '歌词与状态' && state.lyrics.isNotEmpty;
+    final searchTracks = _searchTracks;
+    final trackPage = searchTracks == null
+        ? _trackPage
+        : (title: '搜索结果', titleIsData: false, tracks: searchTracks); // i18n:key
+    if (trackPage case final page?) {
+      final collection = page.tracks;
+      final tracks = collection ?? state.queue;
+      late final currentIndex = collection == null
+          ? state.queueIndex
+          : currentTrackIndex(state, collection);
+      final showLyric =
+          collection == null &&
+          page.title == '歌词与状态' &&
+          state.lyrics.isNotEmpty;
       return _watchPage(
         size,
-        _title,
+        page.title,
         tracks.length + (showLyric ? 1 : 0),
         (context, index) {
           if (showLyric && index == 0) {
@@ -231,24 +250,29 @@ class _WatchShellState extends State<WatchShell>
           }
           final trackIndex = index - (showLyric ? 1 : 0);
           final track = tracks[trackIndex];
+          final current =
+              track.id == state.current?.id && trackIndex == currentIndex;
           return _watchEntry(
             track.title,
             () {
-              state.playQueue(tracks, startIndex: trackIndex);
+              if (collection == null) {
+                state.playTrackAt(trackIndex);
+              } else {
+                state.playQueue(collection, startIndex: trackIndex);
+              }
               _navigate(0);
             },
             subtitle: track.artist,
             titleIsData: true,
             subtitleIsData: true,
-            icon: state.current?.id == track.id
-                ? Icons.equalizer_rounded
-                : Icons.music_note_rounded,
-            selected: state.current?.id == track.id,
+            icon: Icons.music_note_rounded,
+            leading: current ? CurrentTrackIndicator(state: state) : null,
+            selected: current,
             key: ValueKey('watch-track-${track.id}'),
           );
         },
         empty: '暂无歌曲',
-        titleIsData: _titleIsData,
+        titleIsData: page.titleIsData,
       );
     }
     if (_tab == 1) return _library(size);
@@ -299,18 +323,20 @@ class _WatchShellState extends State<WatchShell>
     final headerWidth = widget.round
         ? WatchDisplayGeometry(size).widthForBand(headerTop, headerTop + 32)
         : size.width - 16;
+    final page = _trackPage;
+    final pageKey = _searchTracks == null ? (page?.title ?? 'root') : title;
+    final loading = _loading || (_searchSession?.loading ?? false);
     final status =
+        _searchSession?.error ??
         _error ??
-        (_title == '歌词与状态' && _openedTracks != null
+        (page?.title == '歌词与状态' && page?.tracks == null
             ? state.playbackError
             : null) ??
-        (_loading ? '正在加载…' : null); // i18n:key
+        (loading ? '正在加载…' : null); // i18n:key
     final extra = status == null ? 0 : 1;
     final emptyCount = count == 0 && empty != null ? 1 : 0;
     return Stack(
-      key: ValueKey(
-        'watch-page-$_tab-${_openedTracks == null ? 'root' : _title}',
-      ),
+      key: ValueKey('watch-page-$_tab-$pageKey'),
       children: [
         if (keyboard == 0)
           Positioned(
@@ -340,14 +366,11 @@ class _WatchShellState extends State<WatchShell>
           top: top,
           bottom: keyboard.clamp(0.0, math.max(0.0, size.height - top)),
           child: WatchShapeList(
-            key: ValueKey(
-              'watch-list-$_tab-${_openedTracks == null ? 'root' : _title}',
-            ),
+            key: ValueKey('watch-list-$_tab-$pageKey'),
             round: widget.round,
             displaySize: size,
             top: top,
-            storageKey:
-                'watch-$_tab-${_openedTracks == null ? 'root' : _title}',
+            storageKey: 'watch-$_tab-$pageKey',
             itemExtent: math.max(
               56,
               MediaQuery.textScalerOf(context).scale(42),
@@ -369,10 +392,12 @@ class _WatchShellState extends State<WatchShell>
       message: context.tr('播放队列'),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular((widget.round ? side / 2 : 12) * AppleShape.scaleOf(context)),
+        borderRadius: BorderRadius.circular(
+          (widget.round ? side / 2 : 12) * AppleShape.scaleOf(context),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _openWatchTracks('播放队列', state.queue),
+          onTap: () => _openWatchTracks('播放队列'),
           child: Semantics(
             button: true,
             label: context.tr('播放队列'),
@@ -684,7 +709,7 @@ class _WatchShellState extends State<WatchShell>
               button: true,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => _openWatchTracks('歌词与状态', state.queue),
+                onTap: () => _openWatchTracks('歌词与状态'),
                 child: child,
               ),
             ),
@@ -729,6 +754,7 @@ class _WatchShellState extends State<WatchShell>
         .toList();
     final feed = state.home;
     final playlists = [
+      ...state.crossPlatformPlaylists,
       if (feed != null) ...feed.recommended,
       ...state.collections.created,
       ...state.collections.subscribed,
@@ -739,20 +765,20 @@ class _WatchShellState extends State<WatchShell>
         '本地音乐 · ${local.length}', // i18n:key
         '下载与缓存', // i18n:key
         Icons.offline_pin_outlined,
-        () => _openWatchTracks('本地音乐', local),
+        () => _openWatchTracks('本地音乐', tracks: local),
       ),
       (
         '最近播放', // i18n:key
         '再听一遍', // i18n:key
         Icons.history_rounded,
-        () => _openWatchTracks('最近播放', state.recentTracks),
+        () => _openWatchTracks('最近播放', tracks: state.recentTracks),
       ),
       if (feed != null)
         (
           '每日推荐', // i18n:key
           '${feed.daily.length} 首歌曲', // i18n:key
           Icons.auto_awesome_outlined,
-          () => _openWatchTracks('每日推荐', feed.daily),
+          () => _openWatchTracks('每日推荐', tracks: feed.daily),
         ),
     ];
     return _watchPage(size, '音乐', basic.length + playlists.length, (
@@ -774,25 +800,40 @@ class _WatchShellState extends State<WatchShell>
     });
   }
 
-  Widget _searchPage(Size size) => _watchPage(
-    size,
-    '搜索',
-    2,
-    (context, index) => index == 0
-        ? _watchInput(
-            _query,
-            hint: '歌曲 / 歌手',
-            action: TextInputAction.search,
-            onSubmitted: _search,
-            key: const ValueKey('watch-search-query'),
-          )
-        : _watchEntry(
-            '搜索',
-            () => _search(_query.text),
-            subtitle: '在音乐库中查找',
-            icon: Icons.search_rounded,
-          ),
-  );
+  Widget _searchPage(Size size) {
+    final session = _searchSession!;
+    final hasSources = session.sources.isNotEmpty;
+    final hasPicker = session.sources.length > 1;
+    return _watchPage(size, '搜索', hasPicker ? 3 : 2, (context, index) {
+      if (index == 0) {
+        return _watchInput(
+          _query,
+          hint: session.isLocal ? '搜索本地音乐' : '歌曲 / 歌手',
+          action: TextInputAction.search,
+          onChanged: session.draftChanged,
+          onSubmitted: hasSources ? _search : null,
+          key: const ValueKey('watch-search-query'),
+        );
+      }
+      if (hasPicker && index == 1) {
+        return SearchSourcePicker(
+          session: session,
+          onChanged: (key) {
+            setState(() => _showSearchResults = session.query.isNotEmpty);
+            session.selectSource(key);
+          },
+        );
+      }
+      return hasSources
+          ? _watchEntry(
+              '搜索',
+              () => _search(_query.text),
+              subtitle: '在音乐库中查找',
+              icon: Icons.search_rounded,
+            )
+          : _watchMessage('暂无可用的搜索源。');
+    });
+  }
 
   Widget _settings(Size size) {
     final rows = <Widget Function()>[
@@ -881,6 +922,7 @@ class _WatchShellState extends State<WatchShell>
     required String hint,
     TextInputType? type,
     TextInputAction? action,
+    ValueChanged<String>? onChanged,
     ValueChanged<String>? onSubmitted,
     Key? key,
   }) => TextField(
@@ -888,6 +930,7 @@ class _WatchShellState extends State<WatchShell>
     controller: controller,
     keyboardType: type,
     textInputAction: action,
+    onChanged: onChanged,
     onSubmitted: onSubmitted,
     style: const TextStyle(fontSize: 13),
     scrollPadding: const EdgeInsets.all(28),
@@ -896,7 +939,9 @@ class _WatchShellState extends State<WatchShell>
       labelText: context.tr(hint),
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14 * AppleShape.scaleOf(context))),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14 * AppleShape.scaleOf(context)),
+      ),
     ),
   );
 
@@ -915,6 +960,7 @@ class _WatchShellState extends State<WatchShell>
     VoidCallback onTap, {
     String? subtitle,
     IconData icon = Icons.chevron_right_rounded,
+    Widget? leading,
     bool selected = false,
     bool enabled = true,
     bool titleIsData = false,
@@ -933,11 +979,12 @@ class _WatchShellState extends State<WatchShell>
           padding: const EdgeInsets.symmetric(horizontal: 10),
           child: Row(
             children: [
-              Icon(
-                icon,
-                size: 19,
-                color: enabled ? scheme.primary : scheme.onSurfaceVariant,
-              ),
+              leading ??
+                  Icon(
+                    icon,
+                    size: 19,
+                    color: enabled ? scheme.primary : scheme.onSurfaceVariant,
+                  ),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(

@@ -22,9 +22,9 @@ class _Session extends ConsoleSession {
   @override
   bool get busy => false;
   @override
-  List<String> get history => const <String>[];
+  final List<String> history = [];
   @override
-  Future<void> execute(String input) async {}
+  Future<void> execute(String input) async => history.add(input);
   @override
   Future<void> clearLogs() async {}
   @override
@@ -78,6 +78,30 @@ void main() {
     }
     return null;
   }
+
+  testWidgets('Enter sends a Lua line and history preserves the next draft', (
+    tester,
+  ) async {
+    final session = _Session(const []);
+    addTearDown(session.dispose);
+    await tester.pumpWidget(
+      _host(DeveloperConsoleView.remote(session: session)),
+    );
+    final input = find.byKey(const ValueKey('developer-console-input'));
+    const command = 'host.pages.page_push(host.pages.oobe)';
+    await tester.enterText(input, command);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(session.history, [command]);
+    final controller = tester.widget<TextField>(input).controller!;
+    expect(controller.text, isEmpty);
+
+    await tester.enterText(input, 'pages.');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    expect(controller.text, command);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    expect(controller.text, 'pages.');
+  });
 
   testWidgets('console transcript paints every line into one text block', (
     tester,

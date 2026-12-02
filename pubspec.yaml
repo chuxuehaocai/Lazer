@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.1200.0+1200
+version: 2.1.300+1201
 
 environment:
   sdk: ^3.12.0
@@ -70,6 +70,9 @@ dependencies:
     sdk: flutter
   # Published LuaDardo fork with async Dart calls and web support.
   lua_dardo_plus: ^0.3.1
+  # WebAssembly core interpreter on native platforms; the browser uses its
+  # own WebAssembly engine in a dedicated worker. No WASI imports are linked.
+  wasd: 0.6.2
   archive: ^4.6.0
   path: ^1.9.1
 

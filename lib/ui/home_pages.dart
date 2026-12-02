@@ -13,7 +13,6 @@ import '../data/catalog.dart';
 import '../data/models.dart';
 import '../downloads/download_dialog.dart';
 import '../l10n/app_localizations.dart';
-import '../local/local_library.dart';
 import '../local/local_music_scan.dart';
 import '../state/app_state.dart';
 import '../state/ui_preferences.dart';
@@ -145,23 +144,26 @@ class _AppHomePageState extends State<AppHomePage>
     }
     final HomeFeed? feed = widget.state.home;
     if (feed == null) {
-      return AppNotice(
+      return LocalRecentHome(
+        state: widget.state,
+        onPlayTrack: widget.onPlayTrack,
         topInset: widget.topInset,
-        message: widget.state.homeError ?? '正在加载曲库…',
-        action:
-            widget.state.hasNetworkProvider && !widget.state.activeMusicSignedIn
-            ? SpringFilledButton(
-                onPressed: () =>
-                    unawaited(showAppLoginDialog(context, widget.state)),
-                child: const TrText('登录'),
-              )
-            : widget.state.homeError == null
-            ? null
-            : SpringFilledButton(
-                onPressed: () =>
-                    unawaited(widget.state.refreshHome(force: true)),
-                child: const TrText('重试'),
-              ),
+        catalogNotice: AppNotice(
+          message: widget.state.homeError ?? '正在加载曲库…',
+          action: !widget.state.activeMusicSignedIn
+              ? SpringFilledButton(
+                  onPressed: () =>
+                      unawaited(showAppLoginDialog(context, widget.state)),
+                  child: const TrText('登录'),
+                )
+              : widget.state.homeError == null
+              ? null
+              : SpringFilledButton(
+                  onPressed: () =>
+                      unawaited(widget.state.refreshHome(force: true)),
+                  child: const TrText('重试'),
+                ),
+        ),
       );
     }
     final bool supportsHomeFeed = widget.state.supportsMusic(
@@ -275,7 +277,7 @@ class _AppHomePageState extends State<AppHomePage>
                   if (recent.isNotEmpty)
                     HomeRecentTrackShelf(
                       compact: phone,
-                      currentTrackId: widget.state.current?.id,
+                      state: widget.state,
                       tracks: recent,
                       onPlay: widget.onPlayTrack,
                       onMenuRequested: (track, position) => showTrackActions(
@@ -1095,29 +1097,31 @@ class LocalRecentHome extends StatelessWidget {
     required this.state,
     required this.onPlayTrack,
     this.topInset = 0,
+    this.catalogNotice,
   });
   final AppState state;
   final void Function(List<Track>, int) onPlayTrack;
   final double topInset;
+  final Widget? catalogNotice;
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: Listenable.merge([state, state.localLibrary]),
     builder: (context, _) {
       final inset = pageInset(context);
-      final List<LocalTrack> local = state.localLibrary.tracks;
-      if (local.isEmpty) {
+      final recent = state.recentTracks;
+      if (recent.isEmpty && catalogNotice != null) {
+        return Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: catalogNotice,
+        );
+      }
+      if (recent.isEmpty && state.localLibrary.count == 0) {
         return _LocalLibraryIntro(state: state, topInset: topInset);
       }
-      final recent = state.recentTracks;
       // Nothing played yet on a fresh install, so the shelf falls back to the
       // library itself instead of showing an empty page next to a full one.
       final bool fromRecent = recent.isNotEmpty;
-      final List<Track> tracks = fromRecent
-          ? recent
-          : <Track>[
-              for (final LocalTrack entry in local)
-                if (!entry.missing) entry.track,
-            ];
+      final List<Track> tracks = fromRecent ? recent : state.localLibrary.playableTracks;
       return Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -1142,12 +1146,13 @@ class LocalRecentHome extends StatelessWidget {
               else
                 HomeRecentTrackShelf(
                   compact: compactBrowsePresentation(context),
-                  currentTrackId: state.current?.id,
+                  state: state,
                   tracks: tracks,
                   onPlay: onPlayTrack,
                   onMenuRequested: (track, position) =>
                       showTrackActions(context, state, track, position),
                 ),
+              ?catalogNotice,
             ],
           ),
         ),
@@ -1215,11 +1220,11 @@ class HomeRecentTrackShelf extends StatelessWidget {
     super.key,
     required this.tracks,
     required this.onPlay,
-    this.currentTrackId,
+    this.state,
     this.onMenuRequested,
     this.compact,
   });
-  final String? currentTrackId;
+  final AppState? state;
   final List<Track> tracks;
   final void Function(List<Track>, int) onPlay;
   final void Function(Track, Offset)? onMenuRequested;
@@ -1230,8 +1235,19 @@ class HomeRecentTrackShelf extends StatelessWidget {
     builder: (context, box) {
       if (tracks.isEmpty) return const SizedBox.shrink();
       final bool phone = compact ?? compactBrowsePresentation(context);
+      final indicatorAt = CurrentTrackIndicator.forList(state, tracks);
+      Widget trackAt(int index) => AppArtistTrackCard(
+        key: ValueKey('recent-track:${tracks[index].id}'),
+        track: tracks[index],
+        currentIndicator: indicatorAt(index),
+        compact: phone,
+        onTap: () => onPlay(tracks, index),
+        onMenuRequested: onMenuRequested == null
+            ? null
+            : (position) => onMenuRequested!(tracks[index], position),
+      );
       if (phone) {
-        return _phoneShelf(context, box.maxWidth);
+        return _phoneShelf(context, box.maxWidth, trackAt);
       }
       const double gap = 10;
       final double rowHeight = mediaTrackCardHeight(context);
@@ -1262,7 +1278,7 @@ class HomeRecentTrackShelf extends StatelessWidget {
                         SizedBox(
                           width: width,
                           height: rowHeight,
-                          child: _track(
+                          child: trackAt(
                             page * pageSize + row * columns + column,
                           ),
                         )
@@ -1279,7 +1295,11 @@ class HomeRecentTrackShelf extends StatelessWidget {
     },
   );
 
-  Widget _phoneShelf(BuildContext context, double availableWidth) {
+  Widget _phoneShelf(
+    BuildContext context,
+    double availableWidth,
+    Widget Function(int) trackAt,
+  ) {
     const rows = 3;
     const columnGap = 10.0;
     const rowGap = 8.0;
@@ -1303,24 +1323,13 @@ class HomeRecentTrackShelf extends StatelessWidget {
             for (var row = 0; row < rows; row++) ...[
               if (row > 0) const SizedBox(height: rowGap),
               if (column * rows + row < tracks.length)
-                _track(column * rows + row, compact: true),
+                trackAt(column * rows + row),
             ],
           ],
         ),
       ),
     );
   }
-
-  Widget _track(int index, {bool compact = false}) => AppArtistTrackCard(
-    key: ValueKey('recent-track:${tracks[index].id}'),
-    track: tracks[index],
-    current: currentTrackId == tracks[index].id,
-    compact: compact,
-    onTap: () => onPlay(tracks, index),
-    onMenuRequested: onMenuRequested == null
-        ? null
-        : (position) => onMenuRequested!(tracks[index], position),
-  );
 }
 
 class _HomeReleaseShelf extends StatelessWidget {

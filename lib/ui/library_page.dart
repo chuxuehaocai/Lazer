@@ -11,7 +11,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
-import '../data/catalog.dart';
 import '../data/models.dart';
 import '../downloads/download_dialog.dart';
 import '../gateway/music_models.dart';
@@ -70,13 +69,8 @@ class AppLibraryPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppleSemanticColors apple = AppleSemanticColors.of(context);
-    final UserCollections collections = state.collections;
     final List<Playlist> mine = _arrangePlaylists(
-      uniquePlaylists(<Playlist>[
-        if (collections.liked != null) collections.liked!,
-        ...collections.created,
-        ...collections.subscribed,
-      ]),
+      uniquePlaylists(state.libraryPlaylists),
       state.playlistOrder,
     );
     final mineIds = mine.map((playlist) => playlist.id).toSet();
@@ -132,7 +126,7 @@ class AppLibraryPage extends StatelessWidget {
                         const AppSectionHeader(title: '最近播放'),
                         const SizedBox(height: 14),
                         HomeRecentTrackShelf(
-                          currentTrackId: state.current?.id,
+                          state: state,
                           tracks: state.recentTracks,
                           onPlay: (List<Track> tracks, int index) =>
                               state.playQueue(tracks, startIndex: index),
@@ -140,48 +134,31 @@ class AppLibraryPage extends StatelessWidget {
                               showTrackActions(context, state, track, position),
                         ),
                       ],
-                      if (mine.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: 30),
-                        AppSectionHeader(
-                          title: '我的音乐',
-                          subtitle: state.isGuest
-                              ? '游客模式'
-                              : mine.length > 1
-                              ? '长按拖动排序'
-                              : null,
-                          trailing: state.signedIn
-                              ? Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    IconButton(
-                                      tooltip: context.tr('创建歌单'),
-                                      onPressed: () => unawaited(
-                                        showCreateCloudPlaylistDialog(
-                                          context,
-                                          state,
-                                        ),
-                                      ),
-                                      icon: const Icon(
-                                        Icons.add_rounded,
-                                        size: 20,
-                                      ),
-                                    ),
-                                    IconButton(
-                                      tooltip: context.tr('刷新歌单'),
-                                      onPressed: () => unawaited(
-                                        state.refreshCollections(force: true),
-                                      ),
-                                      icon: const Icon(
-                                        Icons.sync_rounded,
-                                        size: 19,
-                                      ),
-                                    ),
-                                  ],
-                                )
-                              : null,
+                      const SizedBox(height: 30),
+                      AppSectionHeader(
+                        title: '我的音乐',
+                        subtitle: mine.length > 1 ? '长按拖动排序' : null,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            IconButton(
+                              tooltip: context.tr('创建歌单'),
+                              onPressed: () =>
+                                  unawaited(showCreatePlaylistDialog(context, state)),
+                              icon: const Icon(Icons.add_rounded, size: 20),
+                            ),
+                            if (state.activeMusicSignedIn)
+                              IconButton(
+                                tooltip: context.tr('刷新歌单'),
+                                onPressed: () => unawaited(
+                                  state.refreshCollections(force: true),
+                                ),
+                                icon: const Icon(Icons.sync_rounded, size: 19),
+                              ),
+                          ],
                         ),
-                        const SizedBox(height: 14),
-                      ],
+                      ),
+                      const SizedBox(height: 14),
                     ],
                   ),
                 ),
@@ -229,7 +206,7 @@ class AppLibraryPage extends StatelessWidget {
                     padding: EdgeInsets.symmetric(horizontal: inset),
                     sliver: SliverToBoxAdapter(
                       child: AppNotice(
-                        message: state.isGuest ? '登录后同步你的歌单' : '还没有歌单。',
+                        message: '还没有歌单。',
                         action: state.isGuest
                             ? SpringFilledButton(
                                 onPressed: () => unawaited(

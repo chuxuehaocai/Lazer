@@ -103,7 +103,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
     await owner.execute(text);
     if (!mounted || owner != _console) return;
     _historyIndex = _console.history.length;
-    _focus.requestFocus();
+    if (ModalRoute.isCurrentOf(context) != false) _focus.requestFocus();
   }
 
   Future<void> _export() async {
@@ -404,7 +404,7 @@ class _DeveloperConsoleViewState extends State<DeveloperConsoleView>
                         child: _pane == _ConsolePane.console && entries.isEmpty
                             ? Center(
                                 child: Text(
-                                  context.tr('输入 /help 查看指令，或尝试 1 + 2。'),
+                                  context.tr('输入 /help 查看指令，或试试 pages.list()。'),
                                 ),
                               )
                             : _transcript(context, mono, entries, logLines),

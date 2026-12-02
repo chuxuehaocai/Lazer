@@ -7,6 +7,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lazer_nextgen/diagnostics/app_log.dart';
 import 'package:lazer_nextgen/diagnostics/lua_vm_restart.dart';
+import 'package:lazer_nextgen/plugins/lua_plugin_runtime.dart';
 import 'package:lazer_nextgen/plugins/plugin_manager.dart';
 import 'package:path/path.dart' as p;
 
@@ -144,7 +145,7 @@ void main() {
       final plugin = await manager.importZip(
         _pluginZip(id: 'demo.restart', lua: _healthyPlugin),
       );
-      final runtime = plugin.runtime!;
+      final runtime = plugin.runtime as LuaPluginRuntime;
       expect(manager.gateways, isNotEmpty);
       expect(manager.pluginSettings, isNotEmpty);
       final beforeInstall = beforeChanges;
@@ -186,7 +187,7 @@ void main() {
       final source = File(p.join(root.path, 'demo.recover', 'main.lua'));
       final healthy = await source.readAsString();
       await source.writeAsString('return {call=function() return ');
-      final runtime = plugin.runtime!;
+      final runtime = plugin.runtime as LuaPluginRuntime;
       final rebound = Completer<void>();
       manager.afterChange = () async => rebound.complete();
 
@@ -222,7 +223,7 @@ void main() {
       await File(
         p.join(root.path, 'demo.broken', 'main.lua'),
       ).writeAsString('return {call=function() return ');
-      final runtime = plugin.runtime!;
+      final runtime = plugin.runtime as LuaPluginRuntime;
       final beforeInstall = beforeChanges;
       final afterInstall = afterChanges;
 
@@ -254,7 +255,7 @@ void main() {
       await File(
         p.join(root.path, 'demo.race', 'main.lua'),
       ).writeAsString('return {call=function() return ');
-      final runtime = plugin.runtime!;
+      final runtime = plugin.runtime as LuaPluginRuntime;
 
       runtime.debugSimulateCrash('test');
       await _settle(() => manager.restartFailuresFor('demo.race') == 1);

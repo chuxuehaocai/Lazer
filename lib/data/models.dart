@@ -140,7 +140,12 @@ class Track {
   /// this file directly instead of resolving a stream from the service.
   final String? localPath;
 
-  Track copyWith({String? localPath, int? coverSeed, String? coverUrl}) =>
+  Track copyWith({
+    String? localPath,
+    bool clearLocalPath = false,
+    int? coverSeed,
+    String? coverUrl,
+  }) =>
       Track(
         id: id,
         title: title,
@@ -154,7 +159,7 @@ class Track {
         albumKey: albumKey,
         translatedTitle: translatedTitle,
         artists: artists,
-        localPath: localPath ?? this.localPath,
+        localPath: clearLocalPath ? null : localPath ?? this.localPath,
       );
 
   Map<String, dynamic> toJson() => {

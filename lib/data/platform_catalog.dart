@@ -353,7 +353,8 @@ class _PlatformCatalog {
       }
       if (!requestRemote) continue;
       try {
-        final source = await owner(id).stream(
+        final gateway = owner(id);
+        final source = await gateway.stream(
           id,
           quality: switch (tier) {
             AudioQuality.lossless => MusicStreamQuality.original,
@@ -362,7 +363,9 @@ class _PlatformCatalog {
             AudioQuality.standard => MusicStreamQuality.low,
           },
         );
-        if (cancelled()) return null;
+        if (cancelled() || !identical(catalog.connections.lookup(id), gateway)) {
+          return null;
+        }
         final actual = AudioQualityInfo.fromBitrate(source.bitRate) ?? tier;
         MediaRequestRules.rememberStream(source.uri.toString(), source.headers);
         if (useCache) {

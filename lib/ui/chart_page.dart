@@ -20,6 +20,19 @@ import 'home_pages.dart' show ChartLoadCard, chartEntryCover;
 import '../theme/lazer_theme.dart';
 import '../theme/shape_scale.dart';
 
+/// Queue order and the playable slot of each ranked row. Unmatched entries
+/// keep their place on the board and have no queue slot.
+(List<Track>, List<int?>) chartPlaybackOrder(List<ChartEntry> entries) {
+  final tracks = <Track>[];
+  final slots = <int?>[];
+  for (final entry in entries) {
+    final track = entry.track;
+    slots.add(track == null ? null : tracks.length);
+    if (track != null) tracks.add(track);
+  }
+  return (tracks, slots);
+}
+
 class AppChartPage extends StatefulWidget {
   const AppChartPage({super.key, required this.state, required this.chart});
   final AppState state;
@@ -138,10 +151,7 @@ class _AppChartPageState extends State<AppChartPage>
     final chart = _chart ?? widget.chart;
     final double inset = pageInset(context);
     final compact = MediaQuery.sizeOf(context).width < 680;
-    final tracks = chart.entries
-        .map((entry) => entry.track)
-        .whereType<Track>()
-        .toList();
+    final (tracks, slots) = chartPlaybackOrder(chart.entries);
     final playlist = Playlist(
       id: chart.id,
       name: chart.title,
@@ -247,54 +257,64 @@ class _AppChartPageState extends State<AppChartPage>
                     inset,
                     100 + MediaQuery.paddingOf(context).bottom,
                   ),
-                  sliver: SliverList.separated(
-                    itemCount: chart.entries.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 2),
-                    itemBuilder: (context, index) => _ChartTrackRow(
-                      entry: chart.entries[index],
-                      selectionMode: _selecting,
-                      selected: _selected.contains(
-                        chart.entries[index].track?.id,
-                      ),
-                      matching: _matching && chart.entries[index].track == null,
-                      onLongPress: chart.entries[index].track == null
-                          ? null
-                          : () => setState(() {
-                              _selecting = true;
-                              _selected.add(chart.entries[index].track!.id);
-                            }),
-                      onMenuRequested: chart.entries[index].track == null
-                          ? null
-                          : (position) => unawaited(
-                              showTrackActions(
-                                context,
-                                widget.state,
-                                chart.entries[index].track!,
-                                position,
-                              ),
-                            ),
-                      onTap: chart.entries[index].track == null
-                          ? null
-                          : _selecting
-                          ? () => setState(() {
-                              final id = chart.entries[index].track!.id;
-                              if (!_selected.add(id)) _selected.remove(id);
-                              // Leaving the selection bar up with nothing
-                              // selected has no exit: the bar's close button is
-                              // the only way out and the rows still show checks.
-                              if (_selected.isEmpty) _selecting = false;
-                            })
-                          : () => widget.state.playQueue(
-                              chart.entries
-                                  .map((entry) => entry.track)
-                                  .whereType<Track>()
-                                  .toList(),
-                              startIndex: chart.entries
-                                  .take(index)
-                                  .where((entry) => entry.track != null)
-                                  .length,
-                            ),
-                    ),
+                  sliver: ListenableBuilder(
+                    listenable: widget.state,
+                    builder: (context, _) {
+                      final indicatorAt = CurrentTrackIndicator.forList(
+                        widget.state,
+                        tracks,
+                      );
+                      return SliverList.separated(
+                        itemCount: chart.entries.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 2),
+                        itemBuilder: (context, index) {
+                          final entry = chart.entries[index];
+                          final track = entry.track;
+                          final slot = slots[index];
+                          return _ChartTrackRow(
+                            entry: entry,
+                            currentIndicator: _selecting || slot == null
+                                ? null
+                                : indicatorAt(slot),
+                            selectionMode: _selecting,
+                            selected: _selected.contains(track?.id),
+                            matching: _matching && track == null,
+                            onLongPress: track == null
+                                ? null
+                                : () => setState(() {
+                                    _selecting = true;
+                                    _selected.add(track.id);
+                                  }),
+                            onMenuRequested: track == null
+                                ? null
+                                : (position) => unawaited(
+                                    showTrackActions(
+                                      context,
+                                      widget.state,
+                                      track,
+                                      position,
+                                    ),
+                                  ),
+                            onTap: track == null || slot == null
+                                ? null
+                                : _selecting
+                                ? () => setState(() {
+                                    if (!_selected.add(track.id)) {
+                                      _selected.remove(track.id);
+                                    }
+                                    // Leaving the selection bar up with nothing
+                                    // selected has no exit: the bar's close button is
+                                    // the only way out and the rows still show checks.
+                                    if (_selected.isEmpty) _selecting = false;
+                                  })
+                                : () => widget.state.playQueue(
+                                    tracks,
+                                    startIndex: slot,
+                                  ),
+                          );
+                        },
+                      );
+                    },
                   ),
                 ),
               ],
@@ -430,6 +450,7 @@ class _ChartIssuePicker extends StatelessWidget {
 class _ChartTrackRow extends StatelessWidget {
   const _ChartTrackRow({
     required this.entry,
+    this.currentIndicator,
     this.matching = false,
     this.onTap,
     this.onLongPress,
@@ -438,6 +459,7 @@ class _ChartTrackRow extends StatelessWidget {
     this.selected = false,
   });
   final ChartEntry entry;
+  final CurrentTrackIndicator? currentIndicator;
   final bool matching;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -511,6 +533,7 @@ class _ChartTrackRow extends StatelessWidget {
                   url: entry.track?.coverUrl ?? entry.coverUrl,
                   size: 44,
                   radius: 6,
+                  currentIndicator: currentIndicator,
                 ),
               ],
             ),

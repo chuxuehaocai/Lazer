@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +10,13 @@ import 'package:lazer_nextgen/audio/system_media_handler.dart';
 import 'package:lazer_nextgen/data/catalog.dart';
 import 'package:lazer_nextgen/l10n/app_localizations.dart';
 import 'package:lazer_nextgen/main.dart';
+import 'package:lazer_nextgen/plugins/plugin_manager.dart';
+import 'package:lazer_nextgen/plugins/plugin_manifest.dart';
+import 'package:lazer_nextgen/plugins/plugin_page_navigation.dart';
+import 'package:lazer_nextgen/theme/lazer_theme.dart';
+import 'package:lazer_nextgen/storage/oobe_preferences.dart';
+import 'package:lazer_nextgen/ui/developer_console_page.dart';
+import 'package:lazer_nextgen/ui/oobe_page.dart';
 import 'package:lazer_nextgen/state/app_state.dart';
 import 'package:lazer_nextgen/state/ui_preferences.dart';
 import 'package:lazer_nextgen/tv/large_screen_chrome.dart';
@@ -18,8 +27,10 @@ import 'package:lazer_nextgen/widgets/capsule_navigation_bar.dart';
 import 'package:lazer_nextgen/widgets/settings_detail.dart';
 import 'package:lazer_nextgen/widgets/window_chrome.dart';
 
+import 'support/serialized_semantics.dart';
+
 class _RootState extends AppState {
-  _RootState() {
+  _RootState({super.pluginManager}) {
     autoDpiScale = false;
     layoutStyle = AppLayoutStyle.desktop;
     titleBarStyle = DesktopTitleBarStyle.inline;
@@ -42,14 +53,208 @@ class _RootState extends AppState {
   );
 }
 
+class _DelayedSkinManager extends PluginManager {
+  final restored = Completer<void>();
+  final plugin = InstalledPlugin(
+    PluginManifest.fromJson({
+      'id': 'test.appearance',
+      'name': 'Test appearance',
+      'version': '1.0.0',
+      'provider': 'fixture',
+      'apiVersion': 1,
+    }),
+    enabled: true,
+  );
+
+  @override
+  List<InstalledPlugin> get plugins => [plugin];
+
+  @override
+  Future<void> restore() => restored.future;
+}
+
 class _UnusedAudio extends Fake implements AudioEngine {
   @override
   void dispose() {}
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = RecordingSemanticsBinding();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets(
+    'the Windows shell exposes one stable accessibility tree from startup',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(
+        () => AppLocalizations.delegate.load(const Locale('en')),
+      );
+      final state = _RootState();
+      await state.setIndependentPlayback(true);
+      binding.recorder.reset();
+      addTearDown(() => binding.recorder.enabled = false);
+      await tester.pumpWidget(
+        LazerApp(
+          state: state,
+          audio: _UnusedAudio(),
+          media: SystemMediaController(state),
+          windowFrameEnabled: true,
+        ),
+      );
+      await tester.pump();
+      final material = tester.state(find.byType(MaterialApp));
+      final shell = find.byKey(const ValueKey('app-semantics-root'));
+      final root = tester.getSemantics(shell);
+      expect(root.label, contains('Lazer'));
+      final id = root.id;
+
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.state(find.byType(MaterialApp)), same(material));
+      expect(tester.getSemantics(shell).id, id);
+      expect(binding.recorder.commits, greaterThan(0));
+      expect(binding.recorder.errors, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets('an upgraded skin reaches the first visible frame', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'lazer_language': 'en',
+      'lazer_theme_skin': 'test.skin',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final manager = _DelayedSkinManager();
+    final state = _RootState(pluginManager: manager);
+    await tester.runAsync(() => state.restoreStartupAppearance(prefs));
+    await state.setIndependentPlayback(true);
+    expect(state.startupSkinNeedsRuntime, isTrue);
+    await tester.pumpWidget(
+      LazerApp(
+        state: state,
+        audio: _UnusedAudio(),
+        media: SystemMediaController(state),
+        windowFrameEnabled: false,
+      ),
+    );
+    expect(binding.sendFramesToEngine, isFalse);
+    await tester.pump(const Duration(milliseconds: 35));
+    expect(binding.sendFramesToEngine, isFalse);
+    manager.plugin.theme = const LazerThemeTokens(
+      id: 'test.skin',
+      name: 'Test skin',
+    );
+    manager.restored.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(binding.sendFramesToEngine, isTrue);
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.theme!.extension<LazerThemeTokens>()!.id, 'test.skin');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('first launch and Lua open the same welcome page', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => AppLocalizations.delegate.load(const Locale('en')),
+    );
+    final prefs = await SharedPreferences.getInstance();
+    final showOobe = await OobePreferences.shouldShowOnLaunch(prefs);
+    await prefs.setString('lazer_theme_mode', 'dark');
+    final state = _RootState();
+    await tester.runAsync(() => state.restoreStartupAppearance(prefs));
+    await state.setIndependentPlayback(true);
+    await state.setDeveloperConsoleEnabled(true);
+    await tester.pumpWidget(
+      LazerApp(
+        state: state,
+        audio: _UnusedAudio(),
+        media: SystemMediaController(state),
+        showOobe: showOobe,
+        windowFrameEnabled: false,
+      ),
+    );
+    expect(find.byType(OobePage), findsOneWidget);
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+      ThemeMode.dark,
+    );
+    final pages = state.pluginManager.pageNavigation!;
+    expect(await pages.push(PluginBuiltinPage.oobe), isTrue);
+    expect(await pages.pop(), isFalse);
+    await tester.tap(find.byKey(const ValueKey('oobe-skip')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('app-shell')), findsOneWidget);
+    expect(await OobePreferences.shouldShowOnLaunch(prefs), isFalse);
+
+    SettingsDetailHost.open(
+      tester.element(find.byKey(const ValueKey('app-shell'))),
+      page: (_) => DeveloperConsolePage(state: state),
+      view: (_) => DeveloperConsoleView(state: state),
+    );
+    await tester.pumpAndSettle();
+    final input = find.byKey(const ValueKey('developer-console-input'));
+    await tester.enterText(input, 'host.pages.page_push(host.pages.oobe)');
+    final console = state.developerConsole;
+    await tester.runAsync(() async {
+      final evaluated = Completer<void>();
+      void onResult() {
+        if (!console.busy && !evaluated.isCompleted) evaluated.complete();
+      }
+
+      console.addListener(onResult);
+      try {
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await evaluated.future.timeout(const Duration(seconds: 8));
+      } finally {
+        console.removeListener(onResult);
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(
+      console.entries.last.error,
+      isFalse,
+      reason: console.entries.last.text,
+    );
+    expect(find.byType(OobePage), findsOneWidget);
+    expect(await pages.push(PluginBuiltinPage.oobe), isTrue);
+    await tester.tap(find.byKey(const ValueKey('oobe-finish')));
+    await tester.pumpAndSettle();
+    expect(find.byType(OobePage), findsNothing);
+    expect(input.hitTestable(), findsOneWidget);
+    expect(await pages.pop(), isFalse);
+
+    expect(await pages.push(PluginBuiltinPage.settings), isTrue);
+    await tester.pumpAndSettle();
+    final settings = find.byType(AppSettingsPage);
+    expect(settings, findsOneWidget);
+    final nav = Navigator.of(tester.element(settings));
+    final dialog = showDialog<void>(
+      context: tester.element(settings),
+      builder: (_) => const AlertDialog(),
+    );
+    await tester.pumpAndSettle();
+    expect(await pages.pop(), isFalse);
+    expect(await pages.push(PluginBuiltinPage.plugins), isFalse);
+    nav.pop();
+    await tester.pumpAndSettle();
+    await dialog;
+    expect(await pages.pop(), isTrue);
+    await tester.pumpAndSettle();
+    expect(await pages.pop(), isFalse);
+    // The console uses a real isolate and releases it on a real timer.
+    await tester.runAsync(() => state.setDeveloperConsoleEnabled(false));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'production Inline rail shares the title row without double inset',
@@ -58,6 +263,8 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final calls = <String>[];
+      binding.recorder.reset();
+      addTearDown(() => binding.recorder.enabled = false);
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('window_manager'),
         (call) async {
@@ -314,6 +521,7 @@ void main() {
         findsOneWidget,
       );
       expect(tester.widget<SettingsDetailHost>(libraryHost).compact, isFalse);
+      expect(binding.recorder.errors, isEmpty);
       expect(tester.takeException(), isNull);
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox.shrink());

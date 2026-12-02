@@ -143,7 +143,7 @@ String _encodeTracks(List<Track> tracks) => jsonEncode([
       'coverSeed': track.coverSeed,
       'accent': track.accent,
       'coverUrl': track.persistedCoverUrl,
-      if (track.id.startsWith('local:')) 'localPath': track.localPath,
+      if (track.localPath != null) 'localPath': track.localPath,
     },
 ]);
 
@@ -163,46 +163,58 @@ Future<PlaybackQueueSnapshot?> _decodeOffThread(String raw) =>
 PlaybackQueueSnapshot? _decodeQueue(String raw) {
   final dynamic json = jsonDecode(raw);
   if (json is! Map<String, dynamic> || json['tracks'] is! List) return null;
+  final rows = json['tracks'] as List;
+  final storedIndex = (json['index'] as num?)?.toInt() ?? 0;
   final tracks = <Track>[];
-  for (final item in json['tracks'] as List) {
+  var index = 0;
+  var restoredSelection = false;
+  for (var i = 0; i < rows.length; i++) {
+    if (i <= storedIndex) index = tracks.length;
+    final item = rows[i];
     if (item is! Map<String, dynamic>) continue;
-    final id = item['id'] as String? ?? '';
-    final localPath = item['localPath'] as String?;
-    if (int.tryParse(id) == null &&
-        MusicId.tryParse(id)?.kind != MusicEntityKind.song &&
-        !(id.startsWith('local:') && localPath?.isNotEmpty == true) &&
-        !isNetworkOwnedTrackId(id)) {
+    try {
+      final id = item['id'] as String? ?? '';
+      final localPath = item['localPath'] as String?;
+      final reference = MusicId.tryParse(id);
+      final isLocal = id.isNotEmpty &&
+          (id.startsWith('local:') || localPath?.isNotEmpty == true);
+      if (reference != null
+          ? reference.kind != MusicEntityKind.song
+          : !isLocal && int.tryParse(id) == null && !isNetworkOwnedTrackId(id)) {
+        continue;
+      }
+      tracks.add(
+        Track(
+          id: id,
+          title: item['title'] as String? ?? '',
+          artist: item['artist'] as String? ?? '',
+          artists: ArtistRef.list(item['artists']),
+          album: item['album'] as String? ?? '',
+          duration: Duration(
+            milliseconds: (item['durationMs'] as num?)?.toInt() ?? 0,
+          ),
+          coverSeed: (item['coverSeed'] as num?)?.toInt() ?? 0,
+          accent: (item['accent'] as num?)?.toInt() ?? 0,
+          albumId: (item['albumId'] as num?)?.toInt() ?? 0,
+          albumKey: item['albumKey'] as String?,
+          coverUrl: item['coverUrl'] as String?,
+          translatedTitle: item['translatedTitle'] as String?,
+          localPath: localPath,
+        ),
+      );
+      if (i == storedIndex) restoredSelection = true;
+    } on TypeError {
+      // A broken row must not discard the rest of a mixed queue.
       continue;
     }
-    tracks.add(
-      Track(
-        id: id,
-        title: item['title'] as String? ?? '',
-        artist: item['artist'] as String? ?? '',
-        artists: ArtistRef.list(item['artists']),
-        album: item['album'] as String? ?? '',
-        duration: Duration(
-          milliseconds: (item['durationMs'] as num?)?.toInt() ?? 0,
-        ),
-        coverSeed: (item['coverSeed'] as num?)?.toInt() ?? 0,
-        accent: (item['accent'] as num?)?.toInt() ?? 0,
-        albumId: (item['albumId'] as num?)?.toInt() ?? 0,
-        albumKey: item['albumKey'] as String?,
-        coverUrl: item['coverUrl'] as String?,
-        translatedTitle: item['translatedTitle'] as String?,
-        localPath: localPath,
-      ),
-    );
   }
-  final int index = ((json['index'] as num?)?.toInt() ?? 0).clamp(
-    0,
-    tracks.isEmpty ? 0 : tracks.length - 1,
-  );
-  final int storedPosition = (json['positionMs'] as num?)?.toInt() ?? 0;
+  final storedPosition = (json['positionMs'] as num?)?.toInt() ?? 0;
   return PlaybackQueueSnapshot(
     tracks,
-    index,
-    playing: json['playing'] == true,
-    position: Duration(milliseconds: storedPosition < 0 ? 0 : storedPosition),
+    index.clamp(0, tracks.isEmpty ? 0 : tracks.length - 1),
+    playing: restoredSelection && json['playing'] == true,
+    position: restoredSelection && storedPosition > 0
+        ? Duration(milliseconds: storedPosition)
+        : Duration.zero,
   );
 }

@@ -2,11 +2,14 @@ import '../widgets/build_safe_state.dart';
 import '../widgets/spring_buttons.dart';
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../data/catalog.dart';
 import '../data/models.dart';
 import '../downloads/download_dialog.dart';
+import '../gateway/gateway.dart';
+import '../widgets/settings_choice.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import '../state/detail_requests.dart';
@@ -45,13 +48,7 @@ class AppSearchPage extends StatefulWidget {
 class _AppSearchPageState extends State<AppSearchPage>
     with BuildSafeState<AppSearchPage> {
   final TextEditingController _search = TextEditingController();
-  SearchResults? _results;
-  _SearchTab _tab = _SearchTab.songs;
-  String _query = '';
-  bool _loading = false;
-  String? _error;
-  int _generation = 0;
-  late String _sourceKey;
+  late final CatalogSearchSession _session;
   (String?, bool)? _playback;
   final SearchHistoryStore _historyStore = SearchHistoryStore();
   List<String> _history = const <String>[];
@@ -59,7 +56,7 @@ class _AppSearchPageState extends State<AppSearchPage>
   @override
   void initState() {
     super.initState();
-    _sourceKey = widget.state.activeContentKey;
+    _session = CatalogSearchSession(widget.state)..addListener(_searchChanged);
     widget.state.addListener(_stateChanged);
     unawaited(_loadHistory());
   }
@@ -67,10 +64,6 @@ class _AppSearchPageState extends State<AppSearchPage>
   void _stateChanged() {
     if (!mounted) return;
     final state = widget.state;
-    if (_sourceKey != state.activeContentKey) {
-      _resetSource();
-      return;
-    }
     final playback = (state.current?.id, state.playing);
     if (_playback != playback) {
       _playback = playback;
@@ -78,19 +71,7 @@ class _AppSearchPageState extends State<AppSearchPage>
     }
   }
 
-  void _resetSource() {
-    _sourceKey = widget.state.activeContentKey;
-    _generation++;
-    _loading = false;
-    _results = null;
-    _error = null;
-    if (widget.state.isLocalPlayback) _tab = _SearchTab.songs;
-    if (_query.isNotEmpty) {
-      unawaited(_run(_query));
-    } else {
-      setState(() {});
-    }
-  }
+  void _searchChanged() => setState(() {});
 
   @override
   void didUpdateWidget(covariant AppSearchPage oldWidget) {
@@ -98,37 +79,21 @@ class _AppSearchPageState extends State<AppSearchPage>
     if (oldWidget.state != widget.state) {
       oldWidget.state.removeListener(_stateChanged);
       widget.state.addListener(_stateChanged);
-      _resetSource();
-    } else if (_sourceKey != widget.state.activeContentKey) {
-      _resetSource();
     }
+    _session.updateState(widget.state);
   }
 
   @override
   void dispose() {
     widget.state.removeListener(_stateChanged);
+    _session.dispose();
     _search.dispose();
     super.dispose();
   }
 
-  void _onChanged(String value) {
-    // The field must not search while the user is still typing. Only Enter
-    // (or the IME search action) commits the query; clearing the text resets
-    // the page immediately.
-    if (value.trim().isNotEmpty) return;
-    _generation++;
-    setState(() {
-      _query = '';
-      _results = null;
-      _loading = false;
-      _error = null;
-    });
-  }
-
   void _submit(String value) {
-    final String query = value.trim();
-    unawaited(_run(query));
-    unawaited(_remember(query));
+    _session.submit(value);
+    unawaited(_remember(value));
   }
 
   /// Reads the recently searched queries the empty page offers as chips.
@@ -155,8 +120,7 @@ class _AppSearchPageState extends State<AppSearchPage>
       text: query,
       selection: TextSelection.collapsed(offset: query.length),
     );
-    unawaited(_run(query));
-    unawaited(_remember(query));
+    _submit(query);
   }
 
   /// Forgets the saved queries after the trailing action is tapped.
@@ -170,13 +134,7 @@ class _AppSearchPageState extends State<AppSearchPage>
 
   void _clear() {
     _search.clear();
-    _generation++;
-    setState(() {
-      _query = '';
-      _results = null;
-      _loading = false;
-      _error = null;
-    });
+    _session.submit('');
   }
 
   /// Whether the field takes focus as the page opens.
@@ -191,69 +149,6 @@ class _AppSearchPageState extends State<AppSearchPage>
     final TargetPlatform platform = Theme.of(context).platform;
     return platform != TargetPlatform.android && platform != TargetPlatform.iOS;
   }
-
-  Future<void> _run(String query) async {
-    if (query.isNotEmpty && _loading && query == _query) return;
-    final int generation = ++_generation;
-    final owner = widget.state;
-    final source = owner.activeContentKey;
-    if (query.isEmpty) {
-      setState(() {
-        _query = '';
-        _results = null;
-        _loading = false;
-        _error = null;
-      });
-      return;
-    }
-    setState(() {
-      _query = query;
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final SearchResults results = await owner.search(query);
-      if (!mounted ||
-          generation != _generation ||
-          widget.state != owner ||
-          owner.activeContentKey != source) {
-        return;
-      }
-      setState(() {
-        _results = results;
-        _loading = false;
-        if (owner.isLocalPlayback) {
-          _tab = _SearchTab.songs;
-        } else if (_count(results, _tab) == 0) {
-          _tab =
-              _SearchTab.values
-                  .where((tab) => _count(results, tab) > 0)
-                  .firstOrNull ??
-              _SearchTab.songs;
-        }
-      });
-    } catch (_) {
-      if (!mounted ||
-          generation != _generation ||
-          widget.state != owner ||
-          owner.activeContentKey != source) {
-        return;
-      }
-      setState(() {
-        _loading = false;
-        _error = widget.state.isLocalPlayback
-            ? '本地音乐库暂时无法读取，请重试。'
-            : '搜索失败，请检查网络后重试。';
-      });
-    }
-  }
-
-  int _count(SearchResults results, _SearchTab tab) => switch (tab) {
-    _SearchTab.songs => results.tracks.length,
-    _SearchTab.albums => results.albums.length,
-    _SearchTab.artists => results.artists.length,
-    _SearchTab.playlists => results.playlists.length,
-  };
 
   @override
   Widget build(BuildContext context) {
@@ -281,37 +176,51 @@ class _AppSearchPageState extends State<AppSearchPage>
       Padding(
         padding: EdgeInsets.fromLTRB(inset, 14, inset, 12),
         child: AppleSearchField(
-          hintText: widget.state.isLocalPlayback ? '搜索本地音乐' : null,
+          hintText: _session.isLocal ? '搜索本地音乐' : null,
           controller: _search,
           autofocus: _autoFocusField,
-          onChanged: _onChanged,
+          onChanged: _session.draftChanged,
           onSubmitted: _submit,
           onClear: _clear,
         ),
       ),
+      if (_session.sources.length > 1)
+        Padding(
+          padding: EdgeInsets.fromLTRB(inset, 0, inset, 10),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: SearchSourcePicker(session: _session),
+          ),
+        ),
       Expanded(child: _body(inset)),
     ],
   );
 
   Widget _body(double inset) {
     final double bottomInset = MediaQuery.paddingOf(context).bottom;
-    if (_loading) {
+    if (_session.sources.isEmpty) {
+      return const AppNotice(
+        message: '暂无可用的搜索源。',
+        icon: Icons.search_off_rounded,
+      );
+    }
+    if (_session.loading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_error != null) {
+    if (_session.error != null) {
       return AppNotice(
-        message: _error!,
+        message: _session.error!,
         icon: Icons.search_off_rounded,
         action: SpringFilledButton(
-          onPressed: () => unawaited(_run(_query)),
+          onPressed: () => _session.submit(_session.query),
           child: const TrText('重试'),
         ),
       );
     }
-    final SearchResults? results = _results;
-    if (_query.isEmpty) {
+    final SearchResults? results = _session.results;
+    if (_session.query.isEmpty) {
       return AppNotice(
-        message: widget.state.isLocalPlayback ? '搜索本地歌曲、歌手或专辑。' : '搜索歌曲、歌手或歌单。',
+        message: _session.isLocal ? '搜索本地歌曲、歌手或专辑。' : '搜索歌曲、歌手或歌单。',
         icon: Icons.search_rounded,
         action: _history.isEmpty
             ? null
@@ -325,50 +234,40 @@ class _AppSearchPageState extends State<AppSearchPage>
     if (results == null || results.hits == 0) {
       return const AppNotice(message: '没有找到相关结果。', icon: Icons.search_rounded);
     }
+    final indicatorAt = CurrentTrackIndicator.forList(
+      widget.state,
+      results.tracks,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (!widget.state.isLocalPlayback)
+        if (!_session.isLocal)
           Padding(
             padding: EdgeInsets.fromLTRB(inset, 0, inset, 10),
             child: Wrap(
               spacing: 8,
               runSpacing: 6,
               children: <Widget>[
-                _SearchTabButton(
-                  label: '歌曲',
-                  active: _tab == _SearchTab.songs,
-                  onTap: () => setState(() => _tab = _SearchTab.songs),
-                ),
-                _SearchTabButton(
-                  label: '专辑',
-                  active: _tab == _SearchTab.albums,
-                  onTap: () => setState(() => _tab = _SearchTab.albums),
-                ),
-                _SearchTabButton(
-                  label: '歌手',
-                  active: _tab == _SearchTab.artists,
-                  onTap: () => setState(() => _tab = _SearchTab.artists),
-                ),
-                _SearchTabButton(
-                  label: '歌单',
-                  active: _tab == _SearchTab.playlists,
-                  onTap: () => setState(() => _tab = _SearchTab.playlists),
-                ),
+                for (final tab in SearchCategory.values)
+                  _SearchTabButton(
+                    label: tab.label,
+                    active: _session.category == tab,
+                    onTap: () => _session.selectCategory(tab),
+                  ),
               ],
             ),
           ),
         Expanded(
           child: ViewTransitionSwitcher(
             child: KeyedSubtree(
-              key: ValueKey(_tab),
-              child: _count(results, _tab) == 0
+              key: ValueKey(_session.category),
+              child: _session.category.count(results) == 0
                   ? const AppNotice(
                       message: '没有找到相关结果。',
                       icon: Icons.search_rounded,
                     )
-                  : switch (_tab) {
-                      _SearchTab.songs => ListView.builder(
+                  : switch (_session.category) {
+                      SearchCategory.songs => ListView.builder(
                         primary: widget.topInset > 0 ? true : null,
                         padding: EdgeInsets.fromLTRB(
                           inset,
@@ -382,10 +281,9 @@ class _AppSearchPageState extends State<AppSearchPage>
                           return AppTrackRow(
                             track: track,
                             index: i,
-                            current: widget.state.current?.id == track.id,
-                            playing: widget.state.playing,
+                            currentIndicator: indicatorAt(i),
                             onTap: () {
-                              unawaited(_remember(_query));
+                              unawaited(_remember(_session.query));
                               widget.state.playQueue(
                                 results.tracks,
                                 startIndex: i,
@@ -401,7 +299,7 @@ class _AppSearchPageState extends State<AppSearchPage>
                           );
                         },
                       ),
-                      _SearchTab.albums => ListView.builder(
+                      SearchCategory.albums => ListView.builder(
                         primary: widget.topInset > 0 ? true : null,
                         padding: EdgeInsets.fromLTRB(
                           inset,
@@ -423,7 +321,7 @@ class _AppSearchPageState extends State<AppSearchPage>
                               radius: 6,
                             ),
                             onTap: () {
-                              unawaited(_remember(_query));
+                              unawaited(_remember(_session.query));
                               unawaited(
                                 openAlbumDetails(context, widget.state, album),
                               );
@@ -431,7 +329,7 @@ class _AppSearchPageState extends State<AppSearchPage>
                           );
                         },
                       ),
-                      _SearchTab.artists => ListView.builder(
+                      SearchCategory.artists => ListView.builder(
                         primary: widget.topInset > 0 ? true : null,
                         padding: EdgeInsets.fromLTRB(
                           inset,
@@ -455,13 +353,13 @@ class _AppSearchPageState extends State<AppSearchPage>
                               ),
                             ),
                             onTap: () {
-                              unawaited(_remember(_query));
+                              unawaited(_remember(_session.query));
                               artistDetailRequest.value = artist;
                             },
                           );
                         },
                       ),
-                      _SearchTab.playlists => LayoutBuilder(
+                      SearchCategory.playlists => LayoutBuilder(
                         builder: (BuildContext context, BoxConstraints box) {
                           final AppPlaylistGridLayout grid =
                               AppPlaylistGridLayout(
@@ -484,7 +382,7 @@ class _AppSearchPageState extends State<AppSearchPage>
                                   playlists: results.playlists,
                                   layout: grid,
                                   onOpen: (Playlist playlist) {
-                                    unawaited(_remember(_query));
+                                    unawaited(_remember(_session.query));
                                     widget.onOpenPlaylist(playlist);
                                   },
                                 ),
@@ -502,8 +400,215 @@ class _AppSearchPageState extends State<AppSearchPage>
   }
 }
 
-/// Tabs across the top of the search results.
-enum _SearchTab { songs, albums, artists, playlists }
+enum SearchCategory {
+  songs('歌曲'),
+  albums('专辑'),
+  artists('歌手'),
+  playlists('歌单'); // i18n:key
+
+  const SearchCategory(this.label);
+  final String label;
+
+  int count(SearchResults results) => switch (this) {
+    SearchCategory.songs => results.tracks.length,
+    SearchCategory.albums => results.albums.length,
+    SearchCategory.artists => results.artists.length,
+    SearchCategory.playlists => results.playlists.length,
+  };
+}
+
+/// One search surface owns its selection, committed query and pending request.
+class CatalogSearchSession extends ChangeNotifier {
+  CatalogSearchSession(this._state) {
+    _refreshSources();
+    _state.addListener(_refreshSources);
+  }
+
+  AppState _state;
+  List<MusicGateway> _sources = const [];
+  List<MusicGateway> get sources => _sources;
+  MusicGateway? _defaultSource;
+  MusicGateway? _source;
+  String? _selectedKey;
+  String? _namespace;
+  bool _isLocal = false;
+  bool get isLocal => _isLocal;
+  int _request = 0;
+  String _query = '';
+  String get query => _query;
+  bool _loading = false;
+  bool get loading => _loading;
+  String? _error;
+  String? get error => _error;
+  SearchResults? _results;
+  SearchResults? get results => _results;
+  SearchCategory _category = SearchCategory.songs;
+  SearchCategory get category => _category;
+
+  void updateState(AppState state) {
+    if (identical(state, _state)) return;
+    _state.removeListener(_refreshSources);
+    _state = state..addListener(_refreshSources);
+    _selectedKey = null;
+    _refreshSources(force: true);
+  }
+
+  void selectSource(String? key) {
+    if (key == _selectedKey) return;
+    // A menu selection can arrive after its gateway was disabled.
+    if (key != null &&
+        !_state.searchSources.any((g) => GatewayRegistry.keyOf(g) == key)) {
+      _refreshSources();
+      return;
+    }
+    _selectedKey = key;
+    _refreshSources(selectionChanged: true);
+  }
+
+  void _refreshSources({bool force = false, bool selectionChanged = false}) {
+    final options = _state.searchSources;
+    final active = _state.catalog.connections.active;
+    final following = options.contains(active) ? active : options.firstOrNull;
+    final pinned = _selectedKey == null
+        ? null
+        : options
+              .where((g) => GatewayRegistry.keyOf(g) == _selectedKey)
+              .firstOrNull;
+    if (pinned == null) _selectedKey = null;
+    final next = pinned ?? following;
+    final isActive = next != null && identical(next, active);
+    final namespace = isActive ? _state.activeContentKey : next?.cacheNamespace;
+    final local = isActive ? _state.isLocalPlayback : next is LocalMusicGateway;
+    final menuChanged = selectionChanged ||
+        !identical(_defaultSource, following) ||
+        !listEquals(_sources, options);
+    _defaultSource = following;
+    _sources = options;
+    if (force ||
+        !identical(_source, next) ||
+        _namespace != namespace ||
+        _isLocal != local) {
+      _source = next;
+      _namespace = namespace;
+      _isLocal = local;
+      if (local) _category = SearchCategory.songs;
+      unawaited(_run());
+    } else if (menuChanged) {
+      notifyListeners();
+    }
+  }
+
+  void draftChanged(String text) {
+    if (text.trim().isEmpty && _query.isNotEmpty) submit('');
+  }
+
+  void submit(String text) {
+    final value = text.trim();
+    if (_loading && _query == value) return;
+    _query = value;
+    unawaited(_run());
+  }
+
+  void selectCategory(SearchCategory value) {
+    if (_category == value) return;
+    _category = value;
+    notifyListeners();
+  }
+
+  Future<void> _run() async {
+    final request = ++_request;
+    final source = _source;
+    _results = null;
+    _error = null;
+    _loading = source != null && _query.isNotEmpty;
+    notifyListeners();
+    if (request != _request || !_loading || source == null) return;
+
+    SearchResults? response;
+    try {
+      response = await _state.searchOn(source, _query);
+    } catch (_) {
+      // Only publish the error if the same gateway and account still own it.
+    }
+    if (request != _request) return;
+    // Plugin and login changes may have reached the registry before the
+    // corresponding AppState notification has been delivered.
+    _refreshSources();
+    if (request != _request) return;
+    _loading = false;
+    final results = _results = response;
+    if (results == null) {
+      _error = _isLocal
+          ? '本地音乐库暂时无法读取，请重试。' // i18n:key
+          : '搜索失败，请检查网络后重试。'; // i18n:key
+    } else if (!_isLocal && _category.count(results) == 0) {
+      _category = SearchCategory.values.firstWhere(
+        (kind) => kind.count(results) > 0,
+        orElse: () => SearchCategory.songs,
+      );
+    }
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _request++;
+    _state.removeListener(_refreshSources);
+    super.dispose();
+  }
+}
+
+class SearchSourcePicker extends StatelessWidget {
+  const SearchSourcePicker({super.key, required this.session, this.onChanged});
+
+  final CatalogSearchSession session;
+  final ValueChanged<String?>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final options = session.sources;
+    String label(MusicGateway source) {
+      if (source is LocalMusicGateway) return context.tr('本地音乐');
+      final name = source.provider.name;
+      final sameName = options.where((g) => g.provider.name == name);
+      if (sameName.length == 1) return name;
+      final connection = source.connectionId;
+      return sameName.where((g) => g.connectionId == connection).length == 1
+          ? '$name · $connection'
+          : '$name · ${source.provider.id} / $connection';
+    }
+
+    final following = session._defaultSource;
+    if (options.length < 2 || following == null) return const SizedBox.shrink();
+    final followLabel = context.tr('跟随当前源');
+    return Tooltip(
+      message: context.tr('搜索源'),
+      child: SettingsChoice<String>(
+        value: session._selectedKey,
+        items: [
+          DropdownMenuItem(
+            value: null,
+            child: Text(
+              '$followLabel · ${label(following)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          for (final source in options)
+            DropdownMenuItem(
+              value: GatewayRegistry.keyOf(source),
+              child: Text(
+                label(source),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+        onChanged: onChanged ?? session.selectSource,
+      ),
+    );
+  }
+}
 
 class _SearchTabButton extends StatelessWidget {
   const _SearchTabButton({
@@ -529,7 +634,9 @@ class _SearchTabButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           minimumSize: const Size(44, 44),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10 * AppleShape.scaleOf(context)),
+            borderRadius: BorderRadius.circular(
+              10 * AppleShape.scaleOf(context),
+            ),
           ),
         ),
         child: Text(

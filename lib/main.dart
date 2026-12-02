@@ -2,6 +2,9 @@ import 'widgets/build_safe_state.dart';
 import 'dart:async';
 import 'storage/app_storage.dart';
 import 'storage/desktop_preferences.dart';
+import 'storage/oobe_preferences.dart';
+import 'navigation/plugin_page_routes.dart';
+import 'ui/oobe_page.dart';
 import 'animation/apple_spring.dart';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
@@ -201,6 +204,7 @@ Future<void> main(List<String> args) async {
         final Future<bool> tabletFuture = detectAndroidTablet();
         final watchFuture = detectWatch();
         final prefs = await prefsFuture;
+        final showOobe = await OobePreferences.shouldShowOnLaunch(prefs);
         await AppStorage.shared.initialize(prefs);
         // Off by default; the developer option in the Lua console turns the
         // uncaught-error dialog on and persists the choice with the rest of the
@@ -295,10 +299,11 @@ Future<void> main(List<String> args) async {
               AudioPathFallback.userSelectedSystemEngine,
         );
         _activeAppState = state;
-        // Start queue restoration before the media service can deliver a cold
-        // media-button command. The activity still boots normally while this
-        // shared startup future runs in the background.
-        unawaited(state.bootstrap());
+        await state.restoreStartupAppearance(prefs);
+        // Restore the queue before cold media commands arrive. A legacy skin
+        // may ask for plugin permissions, so start that migration after the
+        // window has installed its navigator and permission handler.
+        if (!state.startupSkinNeedsRuntime) unawaited(state.bootstrap());
         final session = PlaybackSession(state, audio);
         final media = SystemMediaController(state);
         final discord = DiscordRpcController(state);
@@ -307,6 +312,7 @@ Future<void> main(List<String> args) async {
             state: state,
             audio: audio,
             media: media,
+            showOobe: showOobe,
             session: session,
             discord: discord,
           ),
@@ -396,7 +402,9 @@ class LazerApp extends StatefulWidget {
     this.discord,
     this.session,
     this.windowFrameEnabled,
+    this.showOobe = false,
   });
+  final bool showOobe;
   final AppState state;
   final AudioEngine audio;
   final SystemMediaController media;
@@ -448,8 +456,11 @@ typedef _RootUiSignature = (
 class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
   AppState get _state => widget.state;
   bool _rootRebuildScheduled = false;
+  Timer? _legacySkinDeadline;
   late _RootUiSignature _rootUi;
   final BrowseNavigationObserver _browseNavigation = BrowseNavigationObserver();
+  late final PluginPageRoutes _pluginPageRoutes;
+  late bool _showOobe;
   late final AppLifecycleListener _playbackLifecycle;
   late final LanRemoteController _remote;
   late final DesktopLyricsController _desktopLyrics;
@@ -489,10 +500,27 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
   void initState() {
     super.initState();
     _rootUi = _rootUiSignature;
+    _showOobe = widget.showOobe;
+    _pluginPageRoutes = PluginPageRoutes(
+      _state,
+      showingWelcomeAtRoot: () => _showOobe,
+    );
+    _state.pluginManager.pageNavigation = _pluginPageRoutes;
     _activeErrorPresenter = UncaughtErrorPresenter(_navigatorKey);
     _state.pluginManager.onPermissionRequest = _requestPluginPermission;
     _state.pluginManager.addListener(_onPluginManagerChanged);
     _state.addListener(_onRootUiChanged);
+    if (_state.startupSkinNeedsRuntime) {
+      // Older installs saved the chosen plugin skin's ID without its colors.
+      // Mount the navigator so plugin prompts work while its first skin loads.
+      WidgetsBinding.instance.deferFirstFrame();
+      _legacySkinDeadline = Timer(_startupDeadline, _releaseSkinFrame);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _legacySkinDeadline != null) {
+          unawaited(_loadLegacySkin());
+        }
+      });
+    }
     _playbackLifecycle = AppLifecycleListener(
       onResume: _state.synchronizePlaybackAfterResume,
       // A mobile app can be killed from the background without another frame.
@@ -520,6 +548,28 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
     _remote = LanRemoteController(_state);
     unawaited(_remote.initialize());
     unawaited(AppSystemTray.instance.initialize(_state));
+  }
+
+  Future<void> _loadLegacySkin() async {
+    try {
+      await _state.pluginManager.restore();
+    } catch (error) {
+      AppLog.shared.record(
+        'startup: could not restore the selected skin: $error',
+      );
+    } finally {
+      if (mounted && _legacySkinDeadline != null) {
+        setState(() => _rootUi = _rootUiSignature);
+        _releaseSkinFrame();
+      }
+    }
+  }
+
+  void _releaseSkinFrame() {
+    if (_legacySkinDeadline == null) return;
+    _legacySkinDeadline!.cancel();
+    _legacySkinDeadline = null;
+    WidgetsBinding.instance.allowFirstFrame();
   }
 
   /// Tells the user once when a plugin exhausted its automatic VM restarts.
@@ -575,6 +625,10 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
     final _RootUiSignature next = _rootUiSignature;
     if (next == _rootUi) return;
     _rootUi = next;
+    if (_legacySkinDeadline != null &&
+        _state.activeTheme.id == _state.activeThemeId) {
+      scheduleMicrotask(_releaseSkinFrame);
+    }
     // Pages report state from initState/build (the library starting its play
     // record fetch is one example). Calling setState on the root while the
     // framework is already building throws; take that report on the frame
@@ -595,12 +649,16 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
 
   @override
   void dispose() {
+    _releaseSkinFrame();
     AppSystemTray.instance.dispose();
     _playbackLifecycle.dispose();
     _desktopLyrics.dispose();
     _consoleWindow?.dispose();
     _remote.dispose();
     _browseNavigation.dispose();
+    if (identical(_state.pluginManager.pageNavigation, _pluginPageRoutes)) {
+      _state.pluginManager.pageNavigation = null;
+    }
     if (AppSystemTray.beforeExit != null) AppSystemTray.beforeExit = null;
     _state.removeListener(_onRootUiChanged);
     _state.pluginManager.removeListener(_onPluginManagerChanged);
@@ -645,6 +703,7 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
           result.complete(false);
           return;
         }
+        _releaseSkinFrame();
         var responded = false;
         final granted = await showDialog<bool>(
           context: context,
@@ -798,8 +857,7 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
     // The 配色 setting can seed the whole scheme from the current cover or a
     // colour the listener picked.
     final Color? seed = _state.accentSeed;
-    final LazerThemeTokens ui =
-        _state.pluginTheme ?? LazerThemeTokens.apple;
+    final LazerThemeTokens ui = _state.pluginTheme ?? LazerThemeTokens.apple;
     final double cornerScale = AppleShape.resolve(
       followTheme: _state.cornerFollowsTheme,
       customPx: _state.cornerPx,
@@ -834,13 +892,12 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
       controller: _remote,
       child: InteractionFeedback(
         feedback: _state.feedback,
-        child: _SemanticsWarmup(
-          child: MaterialApp(
+        child: MaterialApp(
           showSemanticsDebugger: false,
           title: 'Lazer',
           debugShowCheckedModeBanner: false,
           navigatorKey: _navigatorKey,
-          navigatorObservers: [_browseNavigation],
+          navigatorObservers: [_browseNavigation, _pluginPageRoutes],
           themeAnimationCurve: const AppleSpringCurve(),
           // Skin data arrives asynchronously. A same-frame reload must not
           // animate the whole semantics tree for the default 200 ms.
@@ -942,15 +999,15 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
               if (_state.showFrameStats) const FrameStatsOverlay(),
             ],
           ),
-          // Keep exactly one root subtree during auth changes. AnimatedSwitcher
-          // temporarily keeps both pages alive; with Windows UIA enabled that
-          // overlap can leave AX nodes pending after the old page is detached.
-          // The shell is always home: the guest session boots straight into
-          // it, and sign-in happens in a popup card that closes over this —
-          // no gate, no home swap to churn the accessibility tree.
           home: MediaShortcutListener(
             state: _state,
-            child: _state.deviceIsWatch
+            child: _showOobe
+                ? OobePage(
+                    initialThemeMode: _state.themeMode,
+                    onThemeModeChanged: _state.setThemeMode,
+                    onFinished: () => setState(() => _showOobe = false),
+                  )
+                : _state.deviceIsWatch
                 ? WatchShell(state: _state, round: _state.deviceIsRoundWatch)
                 : AppShell(
                     key: const ValueKey('app-shell'),
@@ -960,55 +1017,9 @@ class _LazerAppState extends State<LazerApp> with BuildSafeState<LazerApp> {
                   ),
           ),
         ),
-        ),
       ),
     );
   }
-}
-
-/// Keeps the accessibility tree out of the first, still-moving frames.
-///
-/// Flutter 的 Windows 桥接只要收到一次无障碍查询，就会一直把语义树同步给 UIA。
-/// 启动后的头几帧里，外壳、皮肤、布局、播放状态会同时落位，节点被反复重新挂到
-/// 别的父节点下；引擎那边就会先报 `Node N is already pending for creation`，然后
-/// 把整棵树卡在 pending 状态，此后每一帧都刷一条
-/// `Failed to update ui::AXTree, error: Nodes left pending by the update: 6 7 … 16`
-/// —— 日志里几分钟就能攒上万行。
-///
-/// 这里让前 [warmup] 走 `ExcludeSemantics`：真正稳定的树只建一次，桥接拿到的第一批
-/// 就是自洽的。屏幕阅读器最多晚 [warmup] 看到内容，视觉上没有任何变化。
-class _SemanticsWarmup extends StatefulWidget {
-  const _SemanticsWarmup({required this.child});
-
-  final Widget child;
-
-  static const Duration warmup = Duration(milliseconds: 1200);
-
-  @override
-  State<_SemanticsWarmup> createState() => _SemanticsWarmupState();
-}
-
-class _SemanticsWarmupState extends State<_SemanticsWarmup> {
-  bool _settled = false;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer(_SemanticsWarmup.warmup, () {
-      if (mounted) setState(() => _settled = true);
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      _settled ? widget.child : ExcludeSemantics(child: widget.child);
 }
 
 /// The smallest usable surface when start-up failed before the real app existed.

@@ -14,6 +14,7 @@ import 'package:lua_dardo_plus/lua.dart';
 import 'package:path/path.dart' as p;
 
 import 'plugin_manifest.dart';
+import 'plugin_runtime.dart';
 import 'plugin_colors.dart';
 import 'plugin_event_scheduler.dart';
 import 'plugin_data_access.dart' show pluginFrontendLua;
@@ -21,6 +22,8 @@ import 'plugin_sockets_io.dart';
 import 'plugin_websockets_io.dart';
 import 'drm_host_api.dart';
 import 'lua_console_evaluator.dart';
+import 'lua_host_pages.dart';
+import 'plugin_page_navigation.dart';
 import 'lua_vm_probe.dart';
 import '../diagnostics/app_log.dart';
 import '../utils/system_http.dart';
@@ -32,7 +35,7 @@ const _pluginFilesMaxEntries = 2048;
 
 /// Each VM has its own isolate, session, serial call queue and time budget.
 /// No executable, dynamic library, JIT or platform-specific Lua installation.
-class LuaPluginRuntime {
+class LuaPluginRuntime implements PluginRuntime {
   LuaPluginRuntime({
     required this.manifest,
     required this.sources,
@@ -52,6 +55,7 @@ class LuaPluginRuntime {
     this.onPlayerMenuItemAdded,
     this.onPageAdded,
     this.onPageEdited,
+    this.pageNavigation,
     this.onPlayerControl,
     this.onColors,
     this.onLog,
@@ -83,6 +87,7 @@ class LuaPluginRuntime {
   onPlayerMenuItemAdded;
   final Future<Object?> Function(Map<String, dynamic> spec)? onPageAdded;
   final Future<Object?> Function(Map<String, dynamic> spec)? onPageEdited;
+  final PluginPageNavigation? Function()? pageNavigation;
   final Future<Object?> Function(Map<String, dynamic> spec)? onPlayerControl;
 
   /// Reads or applies the app's accent palette for this plugin.
@@ -242,6 +247,7 @@ class LuaPluginRuntime {
     if (ready != null && !ready.isCompleted) ready.completeError(error);
   }
 
+  @override
   Future<void> start() {
     if (_disposed) {
       return Future<void>.error(const PluginException('插件已停止，请重新启用。'));
@@ -318,6 +324,8 @@ class LuaPluginRuntime {
               onPageEdited == null
                   ? throw const FormatException('Plugin pages are unavailable')
                   : await onPageEdited!(spec),
+            'pageNavigation' =>
+              await dispatchLuaPageNavigation(pageNavigation?.call(), spec),
             'playerControl' =>
               onPlayerControl == null
                   ? throw const FormatException('Player control is unavailable')
@@ -498,6 +506,7 @@ class LuaPluginRuntime {
   /// shared by everything the plugin does for the app, so a slow non-essential
   /// call (a scrobble upload, a lyric fetch) must be bounded more tightly than a
   /// track resolve — otherwise it holds the lane every later resolve needs.
+  @override
   Future<Object?> invoke(
     String operation, [
     Map<String, dynamic> args = const {},
@@ -702,14 +711,17 @@ class LuaPluginRuntime {
   /// [close] cannot be awaited by its callers, so this is how a test - or a
   /// restart that has to rebind the same port - waits for the teardown to
   /// actually finish instead of guessing a delay.
+  @override
   Future<void> get settled => _closing ?? Future<void>.value();
 
+  @override
   void close() {
     unawaited(shutdown());
   }
 
   /// Wait for the worker to release listener ports before a permission change
   /// or replacement VM can finish. Calls are rejected immediately.
+  @override
   Future<void> shutdown() {
     if (_disposed) return _closing ?? Future<void>.value();
     _disposed = true;
@@ -1392,6 +1404,11 @@ end
     )) {
       throw const FormatException('Bootstrap failed');
     }
+    installLuaHostPages(
+      lua,
+      navigationAllowed: manifest.navigation,
+      uiExtensions: uiExtensions,
+    );
     await requireAsyncHostCalls(lua);
     final source = sources[manifest.entry];
     if (source == null || lua.loadString(source) != ThreadStatus.luaOk) {
@@ -1460,6 +1477,7 @@ end
       'storage': manifest.storage,
       'filesystem': manifest.filesystem,
       'appearance': manifest.appearance,
+      'navigation': manifest.navigation,
     },
     'features': [
       'http',
@@ -1479,6 +1497,7 @@ end
       'sleep',
       'pages',
       'page_edit',
+      'page_navigation',
       'timer',
       'filesystem',
       'appearance',
