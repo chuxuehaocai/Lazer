@@ -87,6 +87,11 @@ class AutoMixAudioEngine
     handleInterruptions: false,
     handleAudioSessionActivation: false,
     androidApplyAudioAttributes: false,
+    // Same rationale as JustAudioEngine: media_kit/libmpv receives request
+    // headers natively, and just_audio's loopback proxy has been observed to
+    // override mpv's own Range management on every seek (Failed to open
+    // http://127.0.0.1:...). The web build never constructs this engine.
+    useProxyForRequestHeaders: false,
   );
 
   /// How long one platform open may take before the decoder counts as dead.

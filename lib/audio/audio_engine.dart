@@ -352,6 +352,13 @@ class JustAudioEngine
              handleInterruptions: false,
              handleAudioSessionActivation: false,
              androidApplyAudioAttributes: false,
+             // The loopback proxy exists to inject request headers on
+             // platforms whose backend cannot receive them (AVPlayer). The
+             // media_kit/libmpv backend accepts them natively, and the proxy
+             // has already been observed to break mpv range management
+             // (Failed to open http://127.0.0.1:...). The web build never
+             // reaches this factory.
+             useProxyForRequestHeaders: false,
            ) {
     _completionSubscription = _player.processingStateStream.listen((state) {
       if (state != ProcessingState.completed) _completionSent = false;

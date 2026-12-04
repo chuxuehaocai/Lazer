@@ -62,4 +62,46 @@ void main() {
       reason: 'a public-suffix wildcard is not a host scope',
     );
   });
+
+  test('remembered stream headers drop Range, hop-by-hop and credentials', () {
+    const url = 'https://rr1---sn.example.googlevideo.com/videoplayback?x=1';
+    MediaRequestRules.rememberStream(url, <String, String>{
+      'User-Agent': 'Companion/1.0',
+      'Origin': 'https://www.youtube.com',
+      'Referer': 'https://www.youtube.com/',
+      'Range': 'bytes=0-',
+      'Connection': 'keep-alive',
+      'Transfer-Encoding': 'chunked',
+      'Cookie': 'sid=secret',
+      'Authorization': 'Bearer secret',
+      'Host': 'rr1---sn.example.googlevideo.com',
+      'Content-Length': '12345',
+    });
+    final headers = MediaRequestRules.headers(url);
+    expect(headers['Range'], isNull,
+        reason: 'a remembered Range header overrides the player range '
+            'management on every seek (mpv Failed to open)');
+    expect(headers['Connection'], isNull, reason: 'hop-by-hop header');
+    expect(headers['Transfer-Encoding'], isNull, reason: 'hop-by-hop header');
+    expect(headers['Cookie'], isNull, reason: 'credentials');
+    expect(headers['Authorization'], isNull, reason: 'credentials');
+    expect(headers['Host'], isNull, reason: 'forbidden header');
+    expect(headers['Content-Length'], isNull, reason: 'forbidden header');
+    expect(headers['User-Agent'], 'Companion/1.0');
+    expect(headers['Origin'], 'https://www.youtube.com');
+    expect(headers['Referer'], 'https://www.youtube.com/');
+  });
+
+  test('remembered stream headers with only forbidden entries fall back to '
+      'the default user agent', () {
+    const url = 'https://rr2---sn.example.googlevideo.com/videoplayback?x=2';
+    MediaRequestRules.rememberStream(url, <String, String>{
+      'Range': 'bytes=0-',
+      'Connection': 'keep-alive',
+    });
+    final headers = MediaRequestRules.headers(url);
+    expect(headers['Range'], isNull);
+    expect(headers['Connection'], isNull);
+    expect(headers['User-Agent'], 'Lazer/2.0');
+  });
 }
